@@ -197,7 +197,7 @@ export function PayslipUpload() {
               {busy ? "Reading your payslip…" : "Upload Payslip PDF"}
             </button>
             <p className="text-[0.8125rem] text-ink">
-              Optional. Upload your payslip PDF to auto-fill your gross salary & receive mode.
+              Optional. Upload your payslip PDF to auto-fill your gross salary, net salary & receive mode.
             </p>
           </div>
           <p aria-live="polite" className="sr-only">

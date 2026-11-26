@@ -97,18 +97,22 @@ export function Step3Occupation() {
 
           <div className="grid gap-6 sm:grid-cols-2">
             <Field label="Gross Salary" htmlFor="grossSalary">
-              <TextInput id="grossSalary" type="number" value={draft.grossSalary} onChange={(v) => set("grossSalary", num(v))} placeholder="Monthly amount in ₹" numeric />
+              <TextInput id="grossSalary" type="number" value={draft.grossSalary} onChange={(v) => set("grossSalary", num(v))} placeholder="Monthly gross amount in ₹" numeric />
             </Field>
-            <Field label="How do you receive your salary: into a bank account, or in cash?" htmlFor="salaryMode">
-              <RadioCards
-                name="salaryMode"
-                label="How do you receive your salary?"
-                value={draft.salaryMode}
-                onChange={k("salaryMode")}
-                options={SALARY_MODES}
-              />
+            <Field label="Net Salary" htmlFor="netSalary">
+              <TextInput id="netSalary" type="number" value={draft.netSalary} onChange={(v) => set("netSalary", num(v))} placeholder="Monthly take-home amount in ₹" numeric />
             </Field>
           </div>
+
+          <Field label="How do you receive your salary: into a bank account, or in cash?" htmlFor="salaryMode">
+            <RadioCards
+              name="salaryMode"
+              label="How do you receive your salary?"
+              value={draft.salaryMode}
+              onChange={k("salaryMode")}
+              options={SALARY_MODES}
+            />
+          </Field>
 
           <Field label="Do you have proof of the tax you pay on your salary?" htmlFor="form16Status">
             <RadioCards

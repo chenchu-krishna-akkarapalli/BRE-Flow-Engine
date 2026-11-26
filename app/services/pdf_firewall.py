@@ -81,6 +81,27 @@ class FirewallVerdict:
         return {"pages": self.page_count, "active_content": self.active_content_found}
 
 
+def sanitize_pdf(data: bytes) -> bytes:
+    """Trim post-trailer markup, scripts, or trailing padding from an uploaded PDF.
+
+    Portals (e.g., ASP.NET ReportViewer, NIC-Punjab, banking portals) frequently
+    append HTML markup, scripts, or trailing whitespace after %%EOF.
+    Per ISO 32000-1 §7.5.5, %%EOF marks the end of the file body; slicing at %%EOF
+    restores a clean, conforming PDF byte stream.
+    """
+    if not data:
+        return data
+    eof_idx = data.rfind(b"%%EOF")
+    if eof_idx != -1:
+        end = eof_idx + 5
+        if data[end : end + 2] == b"\r\n":
+            end += 2
+        elif data[end : end + 1] in (b"\n", b"\r"):
+            end += 1
+        return data[:end]
+    return data
+
+
 def _assert_container(data: bytes, filename: str) -> None:
     if not data:
         raise FirewallRejection(Threat.EMPTY_UPLOAD, f"'{filename}' is empty.")
@@ -98,7 +119,8 @@ def _assert_container(data: bytes, filename: str) -> None:
         raise FirewallRejection(
             Threat.NOT_A_PDF, f"'{filename}' is not a PDF (missing the %PDF- signature)."
         )
-    if not _EOF.search(data[-4096:]):
+    sanitized = sanitize_pdf(data)
+    if not _EOF.search(sanitized[-4096:]):
         raise FirewallRejection(
             Threat.CORRUPT, f"'{filename}' is truncated (no %%EOF trailer)."
         )
@@ -137,6 +159,7 @@ def _assert_not_a_bomb(data: bytes, filename: str) -> None:
 
 def inspect(data: bytes, filename: str = "upload.pdf") -> FirewallVerdict:
     """Validate and bound an upload; raise FirewallRejection to refuse it."""
+    data = sanitize_pdf(data)
     _assert_container(data, filename)
 
     # Encrypted documents are refused rather than partially parsed, which would

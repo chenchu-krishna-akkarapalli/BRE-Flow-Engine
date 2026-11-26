@@ -58,10 +58,11 @@ def test_boi_and_iob_foir_tiers():
 
 
 def test_final_processed_income_calculation():
-    """Verify final_processed_income = foir_based_income - existing_emi."""
+    """Verify final_processed_income = foir_based_income - existing_emi using monthly base income."""
     # For Shashank Rai (average_income = 448,922.50, Self-Employed, BOB):
-    # BOB FOIR = 60% -> foir_based_income = 448,922.50 * 0.6 = 269,353.50
-    # existing_emi = 15,000 -> final_processed_income = 269,353.50 - 15,000 = 254,353.50
+    # Monthly base_income = 448,922.50 / 12 = 37,410.21
+    # BOB FOIR = 60% (< 6L annual) -> foir_based_income = 37,410.21 * 0.6 = 22,446.13
+    # existing_emi = 15,000 -> final_processed_income = 22,446.13 - 15,000 = 7,446.13
     res = foir_service.calculate_phase2_foir(
         average_income=448_922.50,
         occupation="Self-Employed",
@@ -70,10 +71,10 @@ def test_final_processed_income_calculation():
 
     bob_res = res.bank_foir_results["BOB"]
     assert bob_res.foir_percentage == 0.60
-    assert bob_res.base_income == 448_922.50
-    assert bob_res.foir_based_income == 269_353.50
+    assert bob_res.base_income == 37_410.21
+    assert bob_res.foir_based_income == 22_446.13
     assert bob_res.existing_emi == 15_000.0
-    assert bob_res.final_processed_income == 254_353.50
+    assert bob_res.final_processed_income == 7_446.13
 
 
 def test_phase2_api_endpoint():

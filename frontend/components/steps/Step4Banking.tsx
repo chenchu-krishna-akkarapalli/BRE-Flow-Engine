@@ -10,11 +10,23 @@ import type { Draft } from "@/store/useOnboardingStore";
 import { AgeAtLastEmi, num, useField, yn } from "./step-shared";
 
 export function Step4Banking() {
-  const { draft, set } = useField();
+  const { draft, error, set } = useField();
   const k = <K extends keyof Draft>(key: K) => (v: Draft[K]) => set(key, v);
   // Every bureau answer below is locked while a parsed report is attached, so
   // what the applicant signs off on is what the document actually says.
   const locked = useOnboardingStore((s) => s.cibilVerified) !== null;
+
+  const loanAmountError =
+    error && (draft.loanAmountRequired === "" || Number(draft.loanAmountRequired) <= 0)
+      ? "Loan amount required must be greater than zero."
+      : undefined;
+  const tenureMonthsError =
+    error &&
+    (draft.tenureMonths === "" ||
+      !Number.isInteger(Number(draft.tenureMonths)) ||
+      Number(draft.tenureMonths) < 1)
+      ? "Tenure in months must be a whole number of at least 1."
+      : undefined;
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-6">
@@ -35,6 +47,32 @@ export function Step4Banking() {
           options={LOAN_TYPES.map((t) => ({ value: t, label: t }))}
         />
       </Field>
+
+      <div className="grid gap-6 sm:grid-cols-2 min-w-0">
+        <Field label="Loan amount required (₹)" htmlFor="loanAmountRequired" error={loanAmountError}>
+          <TextInput
+            id="loanAmountRequired"
+            type="number"
+            value={draft.loanAmountRequired}
+            onChange={(v) => set("loanAmountRequired", num(v))}
+            placeholder="e.g. 500000"
+            numeric
+            error={loanAmountError}
+          />
+        </Field>
+
+        <Field label="Tenure (in months)" htmlFor="tenureMonths" error={tenureMonthsError}>
+          <TextInput
+            id="tenureMonths"
+            type="number"
+            value={draft.tenureMonths}
+            onChange={(v) => set("tenureMonths", num(v))}
+            placeholder="e.g. 60"
+            numeric
+            error={tenureMonthsError}
+          />
+        </Field>
+      </div>
 
       <CibilUpload />
 

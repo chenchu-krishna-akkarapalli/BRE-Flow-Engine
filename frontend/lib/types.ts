@@ -56,6 +56,7 @@ export interface SalariedOccupation {
   prevCompanyName?: string;
   prevCompanyJoining?: string;
   grossSalary: number;
+  netSalary?: number;
   salaryMode: "Salary payment mode- Bank Credit" | "Salary payment mode-Cash";
   form16Status: "Form 16" | "ITR" | "No Income Proof";
   // Years of Form 16 on file — required only when Form 16 is claimed.
@@ -118,6 +119,8 @@ export interface BankingStep {
   existingAccountBank: string;
   existingCarLoanBank: string;
   loanType: "Auto Loan" | "Personal Loan" | "Home Loan";
+  loanAmountRequired?: number;
+  tenureMonths?: number;
   bureauCibilScore: number;
   bureauDpd: number;
   bureauLoanEnquiry: boolean;

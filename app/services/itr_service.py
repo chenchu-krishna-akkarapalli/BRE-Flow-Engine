@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional, Tuple
 from app.core.config import settings
 from app.core.exceptions import InvalidPayloadError
 from app.core.logging import logger, redact_pii
-from app.services.pdf_firewall import inspect
+from app.services.pdf_firewall import inspect, sanitize_pdf
 
 ACCEPTED_CONTENT_TYPES = frozenset({"application/pdf"})
 STATUS_SUCCESS = "SUCCESS"
@@ -116,6 +116,7 @@ async def process_itr_pdf(
     doc_id: str = "itr",
 ) -> Dict[str, Any]:
     """Validate, inspect via PDF firewall, run engine, return extracted dict."""
+    pdf_bytes = sanitize_pdf(pdf_bytes)
     validate_upload(pdf_bytes, content_type, filename)
     inspect(pdf_bytes, filename=filename)
     return await _run_engine(pdf_bytes, doc_id)

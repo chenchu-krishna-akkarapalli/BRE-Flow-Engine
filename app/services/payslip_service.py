@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.core.exceptions import InvalidPayloadError
 from app.core.logging import logger, redact_pii
 from app.services import payslip_llm, payslip_reader
-from app.services.pdf_firewall import inspect
+from app.services.pdf_firewall import inspect, sanitize_pdf
 
 ACCEPTED_CONTENT_TYPES = frozenset({"application/pdf"})
 STATUS_SUCCESS = "SUCCESS"
@@ -322,6 +322,7 @@ async def extract_payslip_report(
     content: bytes, content_type: Optional[str], filename: str
 ) -> Tuple[Dict[str, Any], str, str]:
     """Parse an uploaded Payslip PDF into Step-3 draft fields."""
+    content = sanitize_pdf(content)
     validate_upload(content, content_type, filename)
 
     verdict = inspect(content, filename)

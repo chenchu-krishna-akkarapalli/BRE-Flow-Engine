@@ -345,6 +345,7 @@ class SalariedOccupation(FormModel):
     prev_company_name: Optional[str] = Field(default=None, alias="prevCompanyName", max_length=180)
     prev_company_joining: Optional[date] = Field(default=None, alias="prevCompanyJoining")
     gross_salary: float = Field(alias="grossSalary", ge=0.0)
+    net_salary: Optional[float] = Field(default=None, alias="netSalary", ge=0.0)
     salary_mode: SalaryMode = Field(default=SalaryMode.BANK_CREDIT, alias="salaryMode")
     form_16_status: Form16Status = Field(default=Form16Status.FORM_16, alias="form16Status")
     # Years of Form 16 on file, scored against matrix col 55. Required when
@@ -417,9 +418,11 @@ class SalariedOccupation(FormModel):
         # are measured in.
         work_experience_years = tenure_months // 12
         no_income_proof = self.form_16_status is Form16Status.NO_INCOME_PROOF
+        effective_net_salary = self.net_salary if (self.net_salary is not None and self.net_salary > 0) else self.gross_salary
         return {
             "occupation": OccupationType.SALARIED.value,
-            "net_monthly_salary": self.gross_salary,
+            "net_monthly_salary": effective_net_salary,
+            "gross_salary": self.gross_salary,
             # An ITR proves income without a Form-16 history, so EMP-SAL-206
             # does not apply — the engine skips it rather than scoring 0 years.
             "income_proof": self.form_16_status.value,
@@ -829,6 +832,12 @@ class BankingBureauStep(FormModel):
         default=ExistingBankOption.NONE, alias="existingCarLoanBank"
     )
     loan_type: LoanType = Field(alias="loanType")
+    loan_amount_required: Optional[float] = Field(
+        default=None, alias="loanAmountRequired", gt=0.0
+    )
+    tenure_months: Optional[int] = Field(
+        default=None, alias="tenureMonths", ge=1, le=600
+    )
     cibil_score: int = Field(default=750, alias="bureauCibilScore", ge=300, le=900)
     dpd: int = Field(default=0, alias="bureauDpd", ge=0)
     has_loan_enquiry: bool = Field(default=False, alias="bureauLoanEnquiry")

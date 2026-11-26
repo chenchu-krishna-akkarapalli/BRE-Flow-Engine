@@ -27,7 +27,7 @@ from app.constants import MAX_UPLOAD_BYTES
 from app.core.config import settings
 from app.core.exceptions import InvalidPayloadError
 from app.core.logging import logger, redact_pii
-from app.services.pdf_firewall import inspect
+from app.services.pdf_firewall import inspect, sanitize_pdf
 
 ACCEPTED_CONTENT_TYPES = frozenset({"application/pdf"})
 HTML_CONTENT_TYPES = frozenset({"text/html", "application/xhtml+xml"})
@@ -376,6 +376,7 @@ async def extract_cibil_report(
     a report the engine could not attribute to a consumer must not be presented
     as that applicant's bureau history.
     """
+    content = sanitize_pdf(content)
     validate_upload(content, content_type, filename)
 
     if is_html(content_type, filename):

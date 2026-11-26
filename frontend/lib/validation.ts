@@ -105,6 +105,11 @@ export function validateStep(stepNum: number, draft: Draft): StepValidationResul
         if (draft.grossSalary === "" || draft.grossSalary === null || draft.grossSalary === undefined || Number(draft.grossSalary) <= 0) {
           errors.grossSalary = "Gross monthly salary must be greater than zero.";
         }
+        if (draft.netSalary === "" || draft.netSalary === null || draft.netSalary === undefined || Number(draft.netSalary) <= 0) {
+          errors.netSalary = "Net monthly salary must be greater than zero.";
+        } else if (draft.grossSalary && Number(draft.netSalary) > Number(draft.grossSalary)) {
+          errors.netSalary = "Net salary cannot exceed gross salary.";
+        }
         if (!draft.salaryMode) {
           errors.salaryMode = "Please select how your salary is disbursed.";
         }
@@ -144,6 +149,23 @@ export function validateStep(stepNum: number, draft: Draft): StepValidationResul
   } else if (stepNum === 4) {
     if (!draft.existingAccountBank) {
       errors.existingAccountBank = "Please select your primary operational bank.";
+    }
+    if (
+      draft.loanAmountRequired === "" ||
+      draft.loanAmountRequired === null ||
+      draft.loanAmountRequired === undefined ||
+      Number(draft.loanAmountRequired) <= 0
+    ) {
+      errors.loanAmountRequired = "Loan amount required must be greater than zero.";
+    }
+    if (
+      draft.tenureMonths === "" ||
+      draft.tenureMonths === null ||
+      draft.tenureMonths === undefined ||
+      !Number.isInteger(Number(draft.tenureMonths)) ||
+      Number(draft.tenureMonths) < 1
+    ) {
+      errors.tenureMonths = "Tenure in months must be a whole number of at least 1.";
     }
   } else if (stepNum === 5) {
     // Co-applicant is optional; if an age relation is specified, ensure coApplicantName is present

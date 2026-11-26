@@ -395,6 +395,33 @@ def test_salaried_bre_uses_payslip_gross_salary_while_cre_uses_assessed_income()
         assert foir["BOB"]["base_income"] == 65000.0
 
 
+def test_salaried_cre_and_bre_uses_net_salary_when_provided():
+    submission = _deep_merge(
+        INDIVIDUAL_SALARIED,
+        {
+            "occupation": {
+                "grossSalary": 60000.0,
+                "netSalary": 52000.0,
+            }
+        },
+    )
+    form = OnboardingFormRequest.model_validate(submission)
+    payload = form.to_engine_payload()
+    assert payload["net_monthly_salary"] == 52000.0
+    assert payload["gross_salary"] == 60000.0
+
+    response = client.post(
+        "/api/v1/onboarding/evaluate/form",
+        json=submission,
+        headers={"X-Tenant-ID": "tenant_beta"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    foir = body.get("foir_assessment", {})
+    if "BOB" in foir:
+        assert foir["BOB"]["base_income"] == 52000.0
+
+
 @pytest.mark.parametrize("model", [OnboardingFormRequest, OnboardingEvaluationRequest])
 def test_documented_swagger_example_validates(model) -> None:
     """The example is what "Try it out" posts, so a stale one is a 422 demo.
@@ -403,3 +430,28 @@ def test_documented_swagger_example_validates(model) -> None:
     example behind, and nothing else in the suite ever submits it.
     """
     model.model_validate(model.model_config["json_schema_extra"]["example"])
+
+
+def test_banking_accepts_loan_amount_required_and_tenure_months():
+    submission = _deep_merge(
+        INDIVIDUAL_SALARIED,
+        {
+            "banking": {
+                "loanAmountRequired": 500000.0,
+                "tenureMonths": 60,
+            }
+        },
+    )
+    form = OnboardingFormRequest.model_validate(submission)
+    assert form.banking.loan_amount_required == 500000.0
+    assert form.banking.tenure_months == 60
+
+    with pytest.raises(ValidationError):
+        OnboardingFormRequest.model_validate(
+            _deep_merge(INDIVIDUAL_SALARIED, {"banking": {"loanAmountRequired": 0}})
+        )
+
+    with pytest.raises(ValidationError):
+        OnboardingFormRequest.model_validate(
+            _deep_merge(INDIVIDUAL_SALARIED, {"banking": {"tenureMonths": 0}})
+        )
