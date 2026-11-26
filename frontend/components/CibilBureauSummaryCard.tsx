@@ -101,6 +101,10 @@ export function CibilBureauSummaryCard({
 
   const worstRecentDpd = Number(evidence.bureauDpd ?? 0);
   const lifetimeWorstDpd = Number(evidence.worstEverDpd ?? 0);
+  // 900 is the highest value bureau reports print, not an exact day count.
+  const recentDpdText = evidence.bureauDpdAtCeiling ? "900+ days" : `${worstRecentDpd} days`;
+  const lifetimeDpdText = evidence.worstEverDpdAtCeiling ? "900+ days" : `${lifetimeWorstDpd} days`;
+  const dpdCeilingNote = Boolean(evidence.bureauDpdAtCeiling || evidence.worstEverDpdAtCeiling);
   const enquiries30d = Number(evidence.enquiriesLast30Days ?? 0);
   const enquiries12m = Number(evidence.enquiriesLast12Months ?? 0);
   const hasWriteOff = Boolean(evidence.hasWriteOff);
@@ -603,13 +607,18 @@ export function CibilBureauSummaryCard({
                         </div>
                         <div className="mt-1 flex items-baseline gap-1.5">
                           <span className="font-mono text-lg font-bold text-ink">
-                            {worstRecentDpd} days
+                            {recentDpdText}
                           </span>
                           <span className="text-[0.6875rem] text-ink-subtle">(last 24m)</span>
                         </div>
                         {lifetimeWorstDpd > worstRecentDpd && (
                           <p className="mt-1 text-[0.6875rem] text-amber-700">
-                            Older cured default: {lifetimeWorstDpd} days
+                            Older delinquency: {lifetimeDpdText}
+                          </p>
+                        )}
+                        {dpdCeilingNote && (
+                          <p className="mt-1 text-[0.6875rem] text-ink-subtle">
+                            900+ is the highest value the bureau reports.
                           </p>
                         )}
                       </div>

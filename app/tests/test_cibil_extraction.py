@@ -276,3 +276,19 @@ def test_structured_accounts_and_consumer_info_populated() -> None:
     assert fields["accountsSummary"]["activeAccounts"] == 1
 
 
+
+
+def test_dpd_at_the_bureau_ceiling_stays_severe_and_is_flagged_for_display() -> None:
+    """900 is the highest value reports print (flat for months, never above), so
+    it is marked as a ceiling for display; every rule still reads it as severe."""
+    recent = map_to_bureau_fields(_with(DPD={"A": {"2026": {"JAN": 900, "FEB": 124}}}))
+    assert recent["bureauDpd"] == 900 and recent["missedOver90"] is True
+    assert recent["bureauDpdAtCeiling"] is True
+
+    older = map_to_bureau_fields(_with(DPD={"A": {"2020": {"JUN": 900}, "2026": {"JAN": 0}}}))
+    assert older["bureauDpd"] == 0 and older["missedOver90"] is False
+    assert (older["worstEverDpd"], older["worstEverDpdAtCeiling"]) == (900, True)
+    assert older["bureauDpdAtCeiling"] is False
+
+    ordinary = map_to_bureau_fields(_with(DPD={"A": {"2026": {"JAN": 258}}}))
+    assert (ordinary["worstEverDpdAtCeiling"], ordinary["bureauDpdAtCeiling"]) == (False, False)

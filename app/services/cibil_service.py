@@ -60,6 +60,12 @@ SEVERE_DPD_DAYS = 90
 # Reported years that count as CURRENT delinquency for bureauDpd.
 DPD_RECENT_YEARS = 2
 
+# The highest DPD value bureau reports print: never above 900, and printed flat
+# for months (or between ordinary counts), so it marks "900 or more / the
+# bureau's top code" rather than an exact day count. It stays severe for every
+# rule (> SEVERE_DPD_DAYS); only its presentation says "900+".
+DPD_REPORTED_CEILING = 900
+
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _ENGINE_DEFAULT_RELATIVE = Path("cibil-pdf-scrapper/target/release/cibil-cli.exe")
 _ENGINE_DEFAULT_ABSOLUTE = _PROJECT_ROOT / "cibil-pdf-scrapper" / "target" / "release" / "cibil-cli.exe"
@@ -339,6 +345,8 @@ def map_to_bureau_fields(data: Dict[str, Any]) -> Dict[str, Any]:
         "missedOver90": severe,
         "bureauDpd": recent_dpd,
         "worstEverDpd": lifetime_dpd,
+        "bureauDpdAtCeiling": recent_dpd >= DPD_REPORTED_CEILING,
+        "worstEverDpdAtCeiling": lifetime_dpd >= DPD_REPORTED_CEILING,
         "bureauLoanEnquiry": int(enquiry.get("Past_30_Days") or 0) > 0,
         "enquiriesLast30Days": int(enquiry.get("Past_30_Days") or 0),
         "enquiriesLast12Months": int(enquiry.get("Past_12_Months") or 0),
