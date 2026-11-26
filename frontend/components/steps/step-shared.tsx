@@ -7,7 +7,6 @@ import {
 } from "@/lib/form-schema";
 import { DocumentUpload } from "@/components/DocumentUpload";
 import { CoiUploadSection } from "@/components/CoiUploadSection";
-import { Phase1IncomeCard } from "@/components/Phase1IncomeCard";
 import { VerifyField } from "@/components/VerifyField";
 import {
   CO_APPLICANT_ITR_THRESHOLD, LOAN_TENOR_YEARS, RENTAL_DOC_IN_BANK, RENTAL_DOC_WITH_ITR,
@@ -395,8 +394,6 @@ export function TradeBusinessBranch() {
         prevItrFieldId="prevITRAmount"
       />
 
-      <Phase1IncomeCard />
-
       <Field label="For how many years have you filed tax returns?" htmlFor="businessItrYears">
         <TextInput id="businessItrYears" type="number" value={draft.businessItrYears} onChange={(v) => set("businessItrYears", num(v))} numeric />
       </Field>
@@ -462,7 +459,6 @@ export function AgricultureBranch() {
                 currentItrFieldId="currentITRAmount"
                 prevItrFieldId="prevITRAmount"
               />
-              <Phase1IncomeCard />
               <Field label="For how many years have you filed tax returns?" htmlFor="businessItrYears">
                 <TextInput id="businessItrYears" type="number" value={draft.businessItrYears} onChange={(v) => set("businessItrYears", num(v))} numeric />
               </Field>

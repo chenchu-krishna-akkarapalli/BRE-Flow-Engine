@@ -90,6 +90,7 @@ export function ReviewCard({
               ["Job Tenure", draft.tenureBand],
               ["Income Proof", draft.form16Status === "Form 16" ? `Form 16 (${draft.form16Years} yrs)` : "None"],
               ["Monthly Gross Salary (Payslip)", draft.grossSalary ? `₹${Number(draft.grossSalary).toLocaleString("en-IN")}` : "—"],
+              ["Monthly Net Salary (Take-home)", draft.netSalary ? `₹${Number(draft.netSalary).toLocaleString("en-IN")}` : "—"],
             ]
           : profile === "Company"
           ? [
@@ -129,6 +130,8 @@ export function ReviewCard({
       rows: [
         ["Primary Account Bank", draft.existingAccountBank],
         ["Target Loan Product", draft.loanType],
+        ["Loan Amount Required", draft.loanAmountRequired ? `₹${Number(draft.loanAmountRequired).toLocaleString("en-IN")}` : "—"],
+        ["Tenure (Months)", draft.tenureMonths ? `${draft.tenureMonths} months` : "—"],
         ["CIBIL Score", String(draft.bureauCibilScore)],
         ["Repayment Delinquency", missedPaymentSummary(draft)],
         ["Settled / Written-off Accounts", draft.hasWriteOff ? "Yes (Flagged)" : "None"],

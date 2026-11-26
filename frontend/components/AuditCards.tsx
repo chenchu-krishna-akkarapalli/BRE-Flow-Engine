@@ -136,7 +136,7 @@ function BankCard({ bank, result }: { bank: BankCode; result: EvaluationResponse
                   <span className="font-mono text-xs font-bold text-ink">
                     ₹{Number(foirDetail.base_income).toLocaleString("en-IN")}
                     <span className="text-[0.625rem] text-ink-muted ml-1">
-                      {foirDetail.work_type === "Salaried" ? "/mo" : "/yr"}
+                      /mo
                     </span>
                   </span>
                 </div>

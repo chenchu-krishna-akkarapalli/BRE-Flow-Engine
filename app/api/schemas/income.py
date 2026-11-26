@@ -96,7 +96,7 @@ class BankFoirDetail(BaseModel):
     bank_name: str
     work_type: str = Field(description="Salaried or Self-Employed")
     base_income: float = Field(
-        description="Base income used: monthly income for Salaried, annual income for Self-Employed"
+        description="Monthly base income used (average_income / 12)"
     )
     foir_percentage: float = Field(description="FOIR ratio applied (e.g. 0.60 for 60%)")
     foir_based_income: float = Field(

@@ -224,7 +224,7 @@ def build_statement(
             failures.append(f"llm_ungrounded_{key}")
             return None
         # An unstated total may be summed; the gate then skips its own sum check.
-        if components:
+        if components is not None:
             return _amount(sum(i["amount"]["value"] for i in components), label, "computed_from_components", 0.7)
         return None
 

@@ -48,11 +48,11 @@ class FOIRService:
         if code == "BOB":
             if is_salaried:
                 if gmi <= 50_000:
-                    return 0.60, "Gross Monthly Income ≤ ₹50,000 (60%)", None
+                    return 0.60, "Net Monthly Income ≤ ₹50,000 (60%)", None
                 elif gmi <= 150_000:
-                    return 0.70, "Gross Monthly Income ₹50,000 – ₹1,50,000 (70%)", None
+                    return 0.70, "Net Monthly Income ₹50,000 – ₹1,50,000 (70%)", None
                 else:
-                    return 0.80, "Gross Monthly Income > ₹1,50,000 (80%)", None
+                    return 0.80, "Net Monthly Income > ₹1,50,000 (80%)", None
             else:
                 if average_income < 600_000:
                     return 0.60, "Avg Annual Income < ₹6 Lakh (60%)", None
@@ -65,15 +65,15 @@ class FOIRService:
         elif code == "BOM":
             if is_salaried:
                 if gmi <= 50_000:
-                    return 0.60, "Gross Monthly Income ≤ ₹50,000 (60%)", None
+                    return 0.60, "Net Monthly Income ≤ ₹50,000 (60%)", None
                 elif gmi <= 100_000:
-                    return 0.65, "Gross Monthly Income ₹50,000 – ₹1,00,000 (65%)", None
+                    return 0.65, "Net Monthly Income ₹50,000 – ₹1,00,000 (65%)", None
                 elif gmi <= 200_000:
-                    return 0.70, "Gross Monthly Income ₹1,00,000 – ₹2,00,000 (70%)", None
+                    return 0.70, "Net Monthly Income ₹1,00,000 – ₹2,00,000 (70%)", None
                 elif gmi <= 50_0000:
-                    return 0.75, "Gross Monthly Income ₹2,00,000 – ₹5,00,000 (75%)", None
+                    return 0.75, "Net Monthly Income ₹2,00,000 – ₹5,00,000 (75%)", None
                 else:
-                    return 0.80, "Gross Monthly Income > ₹5,00,000 (80%)", None
+                    return 0.80, "Net Monthly Income > ₹5,00,000 (80%)", None
             else:
                 if average_income < 600_000:
                     return 0.60, "Avg Annual Income < ₹6 Lakh (60%)", None
@@ -92,11 +92,11 @@ class FOIRService:
         elif code == "BOI":
             if is_salaried:
                 if gmi < 100_000:
-                    return 0.60, "Gross Monthly Income < ₹1 Lakh (60%)", None
+                    return 0.60, "Net Monthly Income < ₹1 Lakh (60%)", None
                 elif gmi <= 500_000:
-                    return 0.70, "Gross Monthly Income ₹1 Lakh – ₹5 Lakh (70%)", None
+                    return 0.70, "Net Monthly Income ₹1 Lakh – ₹5 Lakh (70%)", None
                 else:
-                    return 0.75, "Gross Monthly Income > ₹5 Lakh (75%)", None
+                    return 0.75, "Net Monthly Income > ₹5 Lakh (75%)", None
             else:
                 # Sheet note: Avg Gross Annual Income of 2 yrs Convert into GMI
                 if gmi < 100_000:
@@ -112,9 +112,9 @@ class FOIRService:
         elif code == "IOB":
             if is_salaried:
                 if gmi <= 100_000:
-                    return 0.60, "Gross Monthly Income ≤ ₹1 Lakh (60%)", None
+                    return 0.60, "Net Monthly Income ≤ ₹1 Lakh (60%)", None
                 else:
-                    return 0.70, "Gross Monthly Income > ₹1 Lakh (70%)", "Requires DGM Approval"
+                    return 0.70, "Net Monthly Income > ₹1 Lakh (70%)", "Requires DGM Approval"
             else:
                 # Sheet note: Avg Gross Annual Income of 2 yrs (Will be converted into GMI)
                 if gmi <= 100_000:
@@ -149,7 +149,7 @@ class FOIRService:
         is_salaried = "salaried" in occupation.lower()
         work_type_label = "Salaried" if is_salaried else "Self-Employed"
         average_monthly = round(average_income / 12.0, 2)
-        base_income = average_monthly if is_salaried else round(average_income, 2)
+        base_income = average_monthly
         existing_emi = max(0.0, float(existing_emi or 0.0))
 
         bank_results: Dict[str, BankFoirDetail] = {}

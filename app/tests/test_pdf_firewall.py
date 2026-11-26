@@ -15,6 +15,7 @@ from app.services.pdf_firewall import (
     FirewallRejection,
     Threat,
     inspect,
+    sanitize_pdf,
 )
 
 
@@ -180,3 +181,26 @@ def test_a_genuine_cibil_report_passes_the_firewall() -> None:
 
     verdict = inspect(sample.read_bytes(), sample.name)
     assert verdict.page_count > 0
+
+
+def test_portal_trailing_html_is_sanitized_and_accepted() -> None:
+    """HR and government portals (e.g. NIC-Punjab / ASP.NET ReportViewer) frequently
+    append HTML, JavaScript, and form markup after %%EOF. The firewall must sanitize
+    and accept these documents."""
+    clean_doc = _pdf([])
+    portal_html_junk = (
+        b"\r\n<script type=\"text/javascript\">\r\n"
+        b"//<![CDATA[\r\n"
+        b"Sys.Application.add_init(function() { $create(Sys.Extended.UI.TextBoxWrapper, null, null, null, $get(\"rptView1\")); });\r\n"
+        b"//]]>\r\n</script>\r\n</form>\r\n</body>\r\n</html>\r\n"
+    ) * 10
+    polluted_doc = clean_doc + portal_html_junk
+
+    # Must sanitize cleanly
+    sanitized = sanitize_pdf(polluted_doc)
+    assert sanitized.endswith(b"%%EOF\n") or sanitized.endswith(b"%%EOF\r\n") or sanitized.endswith(b"%%EOF")
+    assert b"</html>" not in sanitized
+
+    # Must pass inspection without raising FirewallRejection
+    verdict = inspect(polluted_doc, "PaySlipReportSeptember2025.pdf")
+    assert verdict.page_count == 1

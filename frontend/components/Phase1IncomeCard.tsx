@@ -287,7 +287,7 @@ export function Phase1IncomeCard() {
                   <div className="hidden sm:block sm:col-span-3 text-right font-mono text-ink-subtle">
                     {formatCurrency(item.foir_based_income)}
                     <span className="text-[0.625rem] text-ink-muted ml-0.5">
-                      {item.work_type === "Salaried" ? "/mo" : "/yr"}
+                      /mo
                     </span>
                   </div>
                   <div className="col-span-5 sm:col-span-4 text-right">

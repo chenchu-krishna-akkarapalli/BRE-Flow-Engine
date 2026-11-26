@@ -48,9 +48,9 @@ export class PolicyIndex {
     // 1. Bank of Baroda (BOB)
     this.register("BOB", (isSalaried, averageIncome, gmi) => {
       if (isSalaried) {
-        if (gmi <= 50000) return { foirPct: 0.6, desc: "GMI ≤ ₹50,000 (60%)" };
-        if (gmi <= 150000) return { foirPct: 0.7, desc: "GMI ₹50,000 – ₹1,50,000 (70%)" };
-        return { foirPct: 0.8, desc: "GMI > ₹1,50,000 (80%)" };
+        if (gmi <= 50000) return { foirPct: 0.6, desc: "NMI ≤ ₹50,000 (60%)" };
+        if (gmi <= 150000) return { foirPct: 0.7, desc: "NMI ₹50,000 – ₹1,50,000 (70%)" };
+        return { foirPct: 0.8, desc: "NMI > ₹1,50,000 (80%)" };
       }
       if (averageIncome < 600000) return { foirPct: 0.6, desc: "Avg Annual Income < ₹6 Lakh (60%)" };
       return { foirPct: 0.8, desc: "Avg Annual Income ≥ ₹6 Lakh (80%)" };
@@ -59,11 +59,11 @@ export class PolicyIndex {
     // 2. Bank of Maharashtra (BOM)
     this.register("BOM", (isSalaried, averageIncome, gmi) => {
       if (isSalaried) {
-        if (gmi <= 50000) return { foirPct: 0.6, desc: "GMI ≤ ₹50,000 (60%)" };
-        if (gmi <= 100000) return { foirPct: 0.65, desc: "GMI ₹50,000 – ₹1,00,000 (65%)" };
-        if (gmi <= 200000) return { foirPct: 0.7, desc: "GMI ₹1,00,000 – ₹2,00,000 (70%)" };
-        if (gmi <= 500000) return { foirPct: 0.75, desc: "GMI ₹2,00,000 – ₹5,00,000 (75%)" };
-        return { foirPct: 0.8, desc: "GMI > ₹5,00,000 (80%)" };
+        if (gmi <= 50000) return { foirPct: 0.6, desc: "NMI ≤ ₹50,000 (60%)" };
+        if (gmi <= 100000) return { foirPct: 0.65, desc: "NMI ₹50,000 – ₹1,00,000 (65%)" };
+        if (gmi <= 200000) return { foirPct: 0.7, desc: "NMI ₹1,00,000 – ₹2,00,000 (70%)" };
+        if (gmi <= 500000) return { foirPct: 0.75, desc: "NMI ₹2,00,000 – ₹5,00,000 (75%)" };
+        return { foirPct: 0.8, desc: "NMI > ₹5,00,000 (80%)" };
       }
       if (averageIncome < 600000) return { foirPct: 0.6, desc: "Avg Annual Income < ₹6 Lakh (60%)" };
       if (averageIncome < 1200000) return { foirPct: 0.65, desc: "Avg Annual Income ₹6L – ₹12L (65%)" };
@@ -75,9 +75,9 @@ export class PolicyIndex {
     // 3. Bank of India (BOI)
     this.register("BOI", (isSalaried, _avg, gmi) => {
       if (isSalaried) {
-        if (gmi < 100000) return { foirPct: 0.6, desc: "GMI < ₹1 Lakh (60%)" };
-        if (gmi <= 500000) return { foirPct: 0.7, desc: "GMI ₹1 Lakh – ₹5 Lakh (70%)" };
-        return { foirPct: 0.75, desc: "GMI > ₹5 Lakh (75%)" };
+        if (gmi < 100000) return { foirPct: 0.6, desc: "NMI < ₹1 Lakh (60%)" };
+        if (gmi <= 500000) return { foirPct: 0.7, desc: "NMI ₹1 Lakh – ₹5 Lakh (70%)" };
+        return { foirPct: 0.75, desc: "NMI > ₹5 Lakh (75%)" };
       }
       if (gmi < 100000) return { foirPct: 0.6, desc: "Converted GMI < ₹1 Lakh (60%)", notes: "Evaluated on converted monthly income" };
       if (gmi <= 500000) return { foirPct: 0.7, desc: "Converted GMI ₹1L – ₹5L (70%)", notes: "Evaluated on converted monthly income" };
@@ -87,8 +87,8 @@ export class PolicyIndex {
     // 4. Indian Overseas Bank (IOB)
     this.register("IOB", (isSalaried, _avg, gmi) => {
       if (isSalaried) {
-        if (gmi <= 100000) return { foirPct: 0.6, desc: "GMI ≤ ₹1 Lakh (60%)" };
-        return { foirPct: 0.7, desc: "GMI > ₹1 Lakh (70%)", notes: "Requires DGM Approval" };
+        if (gmi <= 100000) return { foirPct: 0.6, desc: "NMI ≤ ₹1 Lakh (60%)" };
+        return { foirPct: 0.7, desc: "NMI > ₹1 Lakh (70%)", notes: "Requires DGM Approval" };
       }
       if (gmi <= 100000) return { foirPct: 0.6, desc: "Converted GMI ≤ ₹1 Lakh (60%)", notes: "Evaluated on converted monthly income" };
       return { foirPct: 0.7, desc: "Converted GMI > ₹1 Lakh (70%)", notes: "Requires DGM Approval" };
@@ -146,7 +146,7 @@ export class PolicyIndex {
     const isSalaried = occupation.toLowerCase().includes("salaried");
     const workType = isSalaried ? "Salaried" : "Self-Employed";
     const averageMonthly = Math.round((averageIncome / 12) * 100) / 100;
-    const baseIncome = isSalaried ? averageMonthly : Math.round(averageIncome * 100) / 100;
+    const baseIncome = averageMonthly;
     const emi = Math.max(0, Number(existingEmi) || 0);
 
     const results: Record<string, BankFoirDetail> = {};

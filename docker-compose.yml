@@ -92,7 +92,7 @@ services:
         condition: service_started
     # --timeout covers OCR plus a cold local-model call (PAYSLIP_LLM_TIMEOUT_S); at 30s
     # gunicorn killed the worker mid-upload while the model was loading onto the GPU.
-    command: sh -c "alembic upgrade head && gunicorn app.main:app -w 4 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 240"
+    command: sh -c "alembic upgrade head && gunicorn app.main:app -w 4 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 360"
     restart: always
 
   # 4. Celery Worker for Asynchronous OCR & Document Extraction
