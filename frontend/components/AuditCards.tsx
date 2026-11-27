@@ -15,7 +15,7 @@ import {
 import { downloadApplicationExport } from "@/lib/api";
 import { BANK_LABELS } from "@/lib/form-schema";
 import { BANK_CODES } from "@/lib/types";
-import type { BankCode, EvaluationResponse, RuleOutcome } from "@/lib/types";
+import type { BankCode, BankFoirDetail, EvaluationResponse, RuleOutcome } from "@/lib/types";
 import { useOnboardingStore } from "@/store/useOnboardingStore";
 
 
@@ -67,6 +67,95 @@ function RuleTable({ rules, passed }: { rules: RuleOutcome[]; passed: boolean })
   );
 }
 
+const inr = (n: number) => `₹${Math.round(Number(n)).toLocaleString("en-IN")}`;
+
+/** Phase 3: rate from the bank's CIBIL table and the loan the processed income supports. */
+function LoanEligibilityBox({ detail }: { detail: BankFoirDetail }) {
+  const covers = detail.covers_required;
+  return (
+    <div className="rounded-xl border border-brand-200 bg-gradient-to-r from-brand-50/60 via-white to-sky-50/40 p-4 shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 pb-2.5">
+        <div className="flex items-center gap-2">
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand-600 text-white text-xs shadow-2xs">
+            <TrendingUp size={13} />
+          </div>
+          <span className="text-xs font-bold uppercase tracking-wider text-brand-800">
+            Phase 3: Loan Eligibility
+          </span>
+        </div>
+        <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[0.6875rem] font-bold text-brand-700">
+          {detail.roi_scheme} • CIBIL {detail.roi_cibil_band}
+        </span>
+      </div>
+
+      <div className="mt-3 grid gap-3 sm:grid-cols-4">
+        <div className="rounded-lg bg-white p-2.5 border border-line shadow-2xs">
+          <span className="text-[0.6875rem] text-ink-subtle font-medium block">
+            Rate of Interest ({detail.work_type})
+          </span>
+          <span className="font-mono text-xs font-bold text-ink">
+            {Number(detail.roi_percentage).toFixed(2)}% p.a.
+          </span>
+        </div>
+
+        <div className="rounded-lg bg-white p-2.5 border border-line shadow-2xs">
+          <span className="text-[0.6875rem] text-ink-subtle font-medium block">
+            EMI per ₹1 Lakh ({detail.tenure_months} months)
+          </span>
+          <span className="font-mono text-xs font-bold text-brand-700">
+            {inr(detail.emi_per_lakh ?? 0)}
+          </span>
+        </div>
+
+        <div className="rounded-lg bg-white p-2.5 border border-line shadow-2xs">
+          <span className="text-[0.6875rem] text-ink-subtle font-medium block">
+            Requested Loan
+          </span>
+          {detail.loan_amount_required != null ? (
+            <span className="font-mono text-xs font-bold text-ink">
+              {inr(detail.loan_amount_required)}
+              <span className="block text-[0.625rem] text-ink-muted font-medium">
+                EMI {inr(detail.required_emi ?? 0)}/mo
+              </span>
+            </span>
+          ) : (
+            <span className="text-xs text-ink-muted">Not given</span>
+          )}
+        </div>
+
+        <div className="rounded-lg bg-emerald-50/80 p-2.5 border border-emerald-200 shadow-2xs">
+          <span className="text-[0.6875rem] text-emerald-800 font-bold block">
+            Eligible Loan Amount
+          </span>
+          <span className="font-mono text-sm font-black text-emerald-950">
+            {inr(detail.eligible_loan_amount ?? 0)}
+          </span>
+        </div>
+      </div>
+
+      <div className="mt-2.5 text-[0.6875rem] text-ink-subtle flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-brand-100/50">
+        <span>
+          <strong>Formula:</strong> ₹1,00,000 × {inr(detail.final_processed_income)} ÷{" "}
+          {inr(detail.emi_per_lakh ?? 0)} = {inr(detail.eligible_loan_amount ?? 0)}
+        </span>
+        {covers != null && (
+          <span
+            className={`px-2 py-0.5 rounded font-bold border ${
+              covers
+                ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+                : "text-danger bg-red-50 border-red-200"
+            }`}
+          >
+            {covers
+              ? "✓ Covers requested loan"
+              : `✕ Short by ${inr((detail.loan_amount_required ?? 0) - (detail.eligible_loan_amount ?? 0))}`}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function BankCard({ bank, result }: { bank: BankCode; result: EvaluationResponse }) {
   const [open, setOpen] = useState(false);
   const report = result.evaluation_report?.[bank];
@@ -93,6 +182,11 @@ function BankCard({ bank, result }: { bank: BankCode; result: EvaluationResponse
           {foirDetail && (
             <span className="hidden sm:inline-flex items-center gap-1 numeric text-xs font-mono font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
               Processed: ₹{Number(foirDetail.final_processed_income).toLocaleString("en-IN")}
+            </span>
+          )}
+          {foirDetail?.eligible_loan_amount != null && (
+            <span className="hidden sm:inline-flex items-center gap-1 numeric text-xs font-mono font-bold text-brand-700 bg-brand-50 px-2.5 py-1 rounded-md border border-brand-200">
+              Eligible Loan: {inr(foirDetail.eligible_loan_amount)}
             </span>
           )}
           <span className="numeric text-xs font-mono text-ink-subtle bg-bg-raised px-2 py-1 rounded-md border border-line">
@@ -179,6 +273,8 @@ function BankCard({ bank, result }: { bank: BankCode; result: EvaluationResponse
               </div>
             </div>
           )}
+
+          {foirDetail?.eligible_loan_amount != null && <LoanEligibilityBox detail={foirDetail} />}
 
           {report && (
             <>

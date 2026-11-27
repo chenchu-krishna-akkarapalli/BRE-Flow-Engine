@@ -168,6 +168,18 @@ _DEDUCTIONS_HEAD = re.compile(r"^\s*deductions?\b", re.IGNORECASE)
 _TOTAL_CELL = re.compile(r"^\s*(total|gross\s+(earnings?|salary|pay|deductions?))\b", re.IGNORECASE)
 
 
+def _label_after_amount(row: Row, earn: float) -> Optional[float]:
+    """Left edge of the first text cell that follows an amount in this row, if any."""
+    seen_amount = False
+    for cell, x in zip(row.cells, row.xs):
+        if _HAS_LETTER.search(cell):
+            if seen_amount and x > earn:
+                return x
+        elif _DIGIT.search(cell):
+            seen_amount = True
+    return None
+
+
 def split_side_by_side(rows: List[Row]) -> List[Row]:
     """Re-emit an Earnings | Deductions table as two blocks, one per column.
 
@@ -196,6 +208,13 @@ def split_side_by_side(rows: List[Row]) -> List[Row]:
         # Cells left of the midpoint between the two headers belong to earnings; a
         # value right-aligned under "Amount" still lands on its own side.
         boundary = ded - (ded - earn) * 0.05
+        # A centred "Deductions" heading sits right of its own label column
+        # ("Basic | 13,260 | Provident Fund | 1,800" under "Earnings   Deductions").
+        # A label that follows an earnings amount on the same row is where the
+        # deductions side really starts; cut there so label and amount stay together.
+        boundary = min([boundary] + [
+            x for x in (_label_after_amount(body, earn) for body in rows[i + 1: end + 1]) if x is not None
+        ])
         left: List[Row] = []
         right: List[Row] = []
         # The header row is split too: each block keeps its own "Amount | YTD" columns.

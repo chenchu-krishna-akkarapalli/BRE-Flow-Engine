@@ -14,8 +14,10 @@ WORKDIR /app
 RUN npm install -g pnpm@9.15.4
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+ARG NEXT_PUBLIC_API_BASE=""
 ENV NEXT_TELEMETRY_DISABLED=1 \
-    NODE_ENV=production
+    NODE_ENV=production \
+    NEXT_PUBLIC_API_BASE=${NEXT_PUBLIC_API_BASE}
 RUN if [ -f pnpm-lock.yaml ]; then pnpm build; \
     else npm run build; fi
 

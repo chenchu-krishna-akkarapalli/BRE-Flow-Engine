@@ -68,6 +68,25 @@ def test_side_by_side_table_becomes_two_blocks_with_shared_total_label():
     ]
 
 
+def test_centred_deductions_heading_does_not_strand_its_labels():
+    # AU Small Finance Bank layout: "Deductions" is centred over its columns, right
+    # of where "Provident Fund" starts. Cutting at the heading split label from amount.
+    rows = [
+        Row(1, ["Earnings", "Deductions"], [156, 416]),
+        Row(1, ["Description", "Fixed", "Amount", "Description", "Amount"], [76, 196, 274, 382, 504]),
+        Row(1, ["Basic", "13,260", "13,260", "Provident Fund", "1,800"], [37, 212, 302, 343, 538]),
+        Row(1, ["LTA", "1,105", "1,105"], [37, 218, 307]),
+        Row(1, ["Gross Earnings", "14,365", "14,365", "Gross Deductions", "1,800"], [37, 212, 302, 343, 538]),
+        Row(1, ["Net Pay", "12,565"], [37, 302]),
+    ]
+    assert [r.text() for r in split_side_by_side(rows)] == [
+        "Earnings", "Description | Fixed | Amount", "Basic | 13,260 | 13,260", "LTA | 1,105 | 1,105",
+        "Gross Earnings | 14,365 | 14,365",
+        "Deductions", "Description | Amount", "Provident Fund | 1,800", "Gross Deductions | 1,800",
+        "Net Pay | 12,565",
+    ]
+
+
 def test_summary_row_and_gross_up_line_do_not_drive_the_split():
     rows = [
         Row(1, ["Bank", "Earnings", "Deductions", "Net"], [0, 200, 300, 400]),
@@ -208,7 +227,7 @@ def test_period_accepts_a_numeric_pay_period():
 def _model(monkeypatch, answers):
     calls = []
 
-    async def fake_ask(prompt, doc_id, repair):
+    async def fake_ask(prompt, doc_id, repair, timeout_s):
         calls.append(repair)
         return answers[min(len(calls), len(answers)) - 1]
 
@@ -262,6 +281,26 @@ async def test_model_request_is_schema_constrained_and_deterministic(monkeypatch
     assert "pan" in seen["format"]["required"]
     assert (seen["options"]["temperature"], seen["stream"], seen["keep_alive"]) == (0, False, "30m")
     assert "Basic | 30,000.00" in seen["messages"][1]["content"]
+    # A normal payslip must not ask for its own window: a different num_ctx makes
+    # Ollama reload the whole model before answering.
+    assert "num_ctx" not in seen["options"]
+    assert seen["options"]["num_predict"] == payslip_llm.MAX_ANSWER_TOKENS
+
+
+def test_only_an_oversized_prompt_changes_the_context_window():
+    assert payslip_llm._context_window("x" * 3000, repair=False) is None
+    assert payslip_llm._context_window("x" * 3000, repair=True) is None
+    assert payslip_llm._context_window("x" * 30000, repair=False) == 2 * payslip_llm.WARM_CONTEXT
+    assert payslip_llm._context_window("x" * 500000, repair=False) == 32768
+
+
+@pytest.mark.asyncio
+async def test_retry_is_skipped_when_the_time_budget_is_spent(monkeypatch):
+    calls = _model(monkeypatch, [{**GOOD, "net_pay": 1}])
+    monkeypatch.setattr(payslip_llm.settings, "PAYSLIP_LLM_TIMEOUT_S", 0.0)
+    result = await payslip_llm.extract(ROWS, "t.pdf")
+    assert len(calls) == 1
+    assert result.status != "auto_accept"
 
 
 @pytest.mark.asyncio
@@ -325,7 +364,7 @@ async def test_service_returns_unverified_figures_flagged_for_review(monkeypatch
 async def test_service_reports_an_unavailable_model_as_engine_error(monkeypatch):
     _pdf_with_rows(monkeypatch)
 
-    async def down(prompt, doc_id, repair):
+    async def down(prompt, doc_id, repair, timeout_s):
         raise payslip_llm.ModelUnavailable("unreachable")
 
     monkeypatch.setattr(payslip_llm, "_ask", down)

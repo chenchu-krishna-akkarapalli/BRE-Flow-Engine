@@ -40,6 +40,7 @@ from app.services.payslip_service import PayslipEngineError, extract_payslip_rep
 from app.services.itr_service import ItrEngineError, ItrDocumentError, process_itr_pdf
 from app.services.income_service import income_service
 from app.services.foir_service import foir_service
+from app.services.loan_eligibility_service import loan_eligibility_service
 from app.services.verification_service import send_otp, verify_otp
 from app.api.schemas.income import (
     Phase1IncomeCalculationRequest,
@@ -343,6 +344,13 @@ async def evaluate_onboarding_form(
         occupation=profile_type,
         existing_emi=existing_emi,
     )
+    # Phase 3: rate from each bank's CIBIL table -> eligible loan for the tenure.
+    foir_assessment = loan_eligibility_service.apply_all(
+        foir_result.bank_foir_results,
+        cibil_score=form.banking.cibil_score,
+        loan_amount_required=form.banking.loan_amount_required,
+        tenure_months=form.banking.tenure_months,
+    )
 
     total_time_ms = round((time.perf_counter() - start_time) * 1000, 3)
 
@@ -358,7 +366,7 @@ async def evaluate_onboarding_form(
         # PDF/Excel exports render. It was being persisted but never returned,
         # so the wizard's audit cards had nothing to open.
         evaluation_report=evaluation["evaluation_report"],
-        foir_assessment=foir_result.bank_foir_results,
+        foir_assessment=foir_assessment,
         application_id=application_id,
         entity_type=form.identity.entity_type,
         selected_bank=form.banking.selected_bank,

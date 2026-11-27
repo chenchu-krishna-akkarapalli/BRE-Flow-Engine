@@ -56,8 +56,9 @@ class Settings(BaseSettings):
     # private network; no external API is used.
     PAYSLIP_LLM_URL: str = "http://127.0.0.1:11434"
     PAYSLIP_LLM_MODEL: str = "qwen2.5:7b-instruct"
-    # Covers a cold start that loads the model onto the GPU.
-    PAYSLIP_LLM_TIMEOUT_S: float = 180.0
+    # Budget for the whole read (first answer plus any retry), including a cold
+    # start that loads the model onto the GPU.
+    PAYSLIP_LLM_TIMEOUT_S: float = 300.0
 
     # COI report parsing. Empty resolves to the workspace release build, then PATH.
     COI_ENGINE_BINARY: str = ""

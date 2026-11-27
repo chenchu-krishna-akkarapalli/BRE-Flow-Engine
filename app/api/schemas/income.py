@@ -111,6 +111,21 @@ class BankFoirDetail(BaseModel):
     )
     notes: Optional[str] = None
 
+    # Phase 3: loan eligibility. Filled only for banks whose CIBIL rate table is
+    # configured (app/constants/bank_roi.py) and when a tenure was given.
+    roi_scheme: Optional[str] = None
+    roi_cibil_band: Optional[str] = None
+    roi_percentage: Optional[float] = Field(default=None, description="Annual rate, e.g. 7.70")
+    tenure_months: Optional[int] = None
+    emi_per_lakh: Optional[float] = Field(default=None, description="EMI on Rs 1,00,000")
+    eligible_loan_amount: Optional[float] = Field(
+        default=None,
+        description="Largest loan whose EMI equals final_processed_income",
+    )
+    loan_amount_required: Optional[float] = None
+    required_emi: Optional[float] = Field(default=None, description="EMI on the loan requested")
+    covers_required: Optional[bool] = None
+
     model_config = ConfigDict(extra="ignore")
 
 

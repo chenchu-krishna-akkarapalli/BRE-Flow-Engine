@@ -10,6 +10,7 @@ is returned as needs-review, never as verified.
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -278,12 +279,29 @@ def repair_feedback(statement: Dict[str, Any], reasons: List[str]) -> Optional[s
     return " ".join(notes) or None
 
 
-def _context_window(prompt: str) -> int:
+# The window the model is loaded with (OLLAMA_CONTEXT_LENGTH in docker-compose.yml).
+# Ollama reloads the whole model whenever a request asks for a different num_ctx,
+# so a request only sends one when the prompt cannot fit, and then in big steps.
+WARM_CONTEXT = 8192
+# A retry needs roughly as long as the first answer; below this it would only time out.
+MIN_RETRY_S = 30.0
+# Upper bound on the answer: the JSON for a long payslip is well under this, and
+# it stops a runaway generation from burning the whole time budget.
+MAX_ANSWER_TOKENS = 2048
+
+
+def _context_window(prompt: str, repair: bool) -> Optional[int]:
+    """num_ctx to request, or None to use the warm window the model is already loaded with."""
     # Ollama silently drops the start of an over-long prompt; size the window to fit.
-    return max(4096, min(32768, len(prompt) // 3 + 2048))
+    needed = len(prompt) // 3 + MAX_ANSWER_TOKENS + (2048 if repair else 0)
+    if needed <= WARM_CONTEXT:
+        return None
+    return min(32768, -(-needed // WARM_CONTEXT) * WARM_CONTEXT)
 
 
-async def _ask(prompt: str, doc_id: str, repair: Optional[Tuple[Dict[str, Any], str]]) -> Optional[Dict[str, Any]]:
+async def _ask(
+    prompt: str, doc_id: str, repair: Optional[Tuple[Dict[str, Any], str]], timeout_s: float
+) -> Optional[Dict[str, Any]]:
     """One model call. None for unusable output; ModelUnavailable if the server cannot answer."""
     messages = [{"role": "system", "content": _SYSTEM_PROMPT}, {"role": "user", "content": prompt}]
     if repair is not None:
@@ -299,11 +317,14 @@ async def _ask(prompt: str, doc_id: str, repair: Optional[Tuple[Dict[str, Any], 
         "stream": False,
         # Loading 4-5 GB of weights dominates a cold call; keep them resident between uploads.
         "keep_alive": "30m",
-        "options": {"temperature": 0, "seed": 0, "num_ctx": _context_window(prompt) + (2048 if repair else 0)},
+        "options": {"temperature": 0, "seed": 0, "num_predict": MAX_ANSWER_TOKENS},
     }
+    num_ctx = _context_window(prompt, repair is not None)
+    if num_ctx is not None:
+        request["options"]["num_ctx"] = num_ctx
     try:
         async with httpx.AsyncClient(
-            base_url=settings.PAYSLIP_LLM_URL, timeout=settings.PAYSLIP_LLM_TIMEOUT_S, transport=_transport
+            base_url=settings.PAYSLIP_LLM_URL, timeout=timeout_s, transport=_transport
         ) as client:
             response = await client.post("/api/chat", json=request)
             response.raise_for_status()
@@ -333,8 +354,14 @@ async def extract(rows: List[Row], doc_id: str) -> Optional[Extraction]:
     prompt = "\n".join(lines)
     best: Optional[Extraction] = None
     repair = None
+    # PAYSLIP_LLM_TIMEOUT_S bounds the whole read, first answer and retry together.
+    deadline = time.monotonic() + settings.PAYSLIP_LLM_TIMEOUT_S
     for attempt in (1, 2):
-        answer = await _ask(prompt, doc_id, repair)
+        remaining = deadline - time.monotonic()
+        if remaining < MIN_RETRY_S and best is not None:
+            logger.info(f"Payslip model skipped the retry for '{redact_pii(doc_id)}': {remaining:.0f}s left")
+            break
+        answer = await _ask(prompt, doc_id, repair, max(remaining, 1.0))
         if answer is None:
             break
         statement, failures = build_statement(answer, lines, pages)

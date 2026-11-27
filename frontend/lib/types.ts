@@ -251,6 +251,16 @@ export interface BankFoirDetail {
   final_processed_income: number;
   bracket_description: string;
   notes?: string | null;
+  // Phase 3: loan eligibility (only for banks with a configured CIBIL rate table)
+  roi_scheme?: string | null;
+  roi_cibil_band?: string | null;
+  roi_percentage?: number | null;
+  tenure_months?: number | null;
+  emi_per_lakh?: number | null;
+  eligible_loan_amount?: number | null;
+  loan_amount_required?: number | null;
+  required_emi?: number | null;
+  covers_required?: boolean | null;
 }
 
 export interface Phase2FoirCalculationResponse {
