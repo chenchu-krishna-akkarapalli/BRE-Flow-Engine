@@ -114,15 +114,21 @@ export function Step3Occupation() {
             />
           </Field>
 
-          <Field label="Do you have proof of the tax you pay on your salary?" htmlFor="form16Status">
+          <Field label="Income proof for your salary" htmlFor="form16Status">
             <RadioCards
               name="form16Status"
-              label="Do you have proof of the tax you pay on your salary?"
+              label="Income proof for your salary"
               value={draft.form16Status}
               onChange={k("form16Status")}
               options={INCOME_PROOF}
             />
           </Field>
+
+          {draft.form16Status === "Payslip" && (
+            <p className="rounded-xl border border-line bg-bg-subtle/60 px-4 py-3 text-xs text-ink-subtle">
+              Your uploaded Payslip above is accepted as income proof. Form 16 requirement is currently on hold.
+            </p>
+          )}
 
           {/* Scored against the bank's Form-16 minimum (matrix col 55). */}
           {draft.form16Status === "Form 16" && (

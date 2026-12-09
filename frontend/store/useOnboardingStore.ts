@@ -159,7 +159,7 @@ const INITIAL_DRAFT: Draft = {
   occupation: "Salaried",
   employerType: "Private Sector", tenureBand: "2y+", prevCompanyName: "", prevCompanyJoining: "",
   grossSalary: "", netSalary: "", salaryMode: "Salary payment mode- Bank Credit",
-  form16Status: "Form 16", form16Years: 2, salariedCurrentYearItr: "",
+  form16Status: "Payslip", form16Years: 2, salariedCurrentYearItr: "",
   salariedPreviousYearItr: "",
   rentalPropertyAddress: "",
   rentalIncomeType: "Rental Income-with Agreement -Not filed ITR-Not reflecting in Bank",
@@ -356,9 +356,9 @@ export function terminationReason(draft: Draft): string | null {
   const profile = profileTypeFor(draft);
 
   if (profile === "Salaried") {
-    const salary = draft.netSalary !== "" ? draft.netSalary : draft.grossSalary;
+    const salary = draft.grossSalary !== "" ? draft.grossSalary : draft.netSalary;
     if (salary !== "" && Number(salary) < MIN_SALARIED_MONTHLY_SALARY) {
-      return `A monthly salary below ₹${MIN_SALARIED_MONTHLY_SALARY.toLocaleString("en-IN")} `
+      return `A gross monthly salary below ₹${MIN_SALARIED_MONTHLY_SALARY.toLocaleString("en-IN")} `
         + "does not meet the minimum for any of our partner banks, so this application "
         + "cannot go further.";
     }
@@ -613,8 +613,9 @@ function buildCoApplicant(d: Draft): CoApplicantStep {
 }
 
 // Project the draft into the request body; Company omits address and co-applicant, which the API rejects outright.
-export function buildPayload(d: Draft, avgIncome = 0): OnboardingFormRequest {
+export function buildPayload(d: Draft, avgIncome = 0, grossAvgIncome = 0): OnboardingFormRequest {
   const isCompany = d.entityType === "Company";
+  const isSalaried = profileTypeFor(d) === "Salaried";
   return {
     identity: buildIdentity(d),
     address: isCompany
@@ -629,6 +630,8 @@ export function buildPayload(d: Draft, avgIncome = 0): OnboardingFormRequest {
     occupation: buildOccupation(d, avgIncome),
     banking: buildBanking(d),
     coApplicant: isCompany ? undefined : buildCoApplicant(d),
+    ...(!isSalaried && avgIncome > 0 ? { assessedAnnualIncome: avgIncome } : {}),
+    ...(!isSalaried && grossAvgIncome > 0 ? { grossAnnualIncome: grossAvgIncome } : {}),
   };
 }
 
@@ -713,19 +716,36 @@ export function computePhase2FoirResult(
   averageIncome: number,
   occupation: string,
   existingEmi: number,
+  categorizationIncome?: number,
 ): Phase2FoirCalculationResponse {
-  return PolicyIndex.evaluateAll(averageIncome, occupation, existingEmi);
+  return PolicyIndex.evaluateAll(averageIncome, occupation, existingEmi, categorizationIncome);
 }
 
 /**
- * Resolves the annual income passed to Phase 2 FOIR evaluation:
- * Salaried applicants use payslip monthly salary * 12 (falling back to Phase 1 ITR/COI),
- * while non-salaried applicants use their Phase 1 2-year average income.
+ * 2-year average Gross annual income (Total Income ITR before deductions)
+ * used for categorizing FOIR percentage slabs on non-salaried profiles.
+ */
+export function computePhase1GrossAverageIncome(
+  cy: YearlyIncomeInput,
+  py: YearlyIncomeInput,
+): number {
+  const cyTotal = Number(cy.total_income) || 0;
+  const pyTotal = Number(py.total_income) || 0;
+  if (cyTotal > 0 && pyTotal > 0) {
+    return Math.round(((cyTotal + pyTotal) / 2) * 100) / 100;
+  }
+  return Math.max(cyTotal, pyTotal);
+}
+
+/**
+ * Resolves the Net annual income passed to Phase 2 FOIR capacity calculation:
+ * Salaried applicants use net monthly salary * 12 (falling back to gross / Phase 1),
+ * while non-salaried applicants use their Phase 1 net 2-year average income.
  */
 function effectiveAnnualIncomeForFoir(draft: Draft, phase1AverageIncome: number): number {
   if (profileTypeFor(draft) === "Salaried") {
     const monthly =
-      draft.netSalary !== ""
+      draft.netSalary !== "" && Number(draft.netSalary) > 0
         ? Number(draft.netSalary)
         : draft.grossSalary !== ""
           ? Number(draft.grossSalary)
@@ -733,6 +753,42 @@ function effectiveAnnualIncomeForFoir(draft: Draft, phase1AverageIncome: number)
     return monthly > 0 ? monthly * 12 : phase1AverageIncome;
   }
   return phase1AverageIncome;
+}
+
+/**
+ * Resolves the Gross annual income used to categorize each bank's FOIR % tier:
+ * Salaried uses gross monthly salary * 12; non-salaried uses 2-year average Total Income (ITR).
+ */
+function effectiveCategorizationAnnualIncome(
+  draft: Draft,
+  cy: YearlyIncomeInput,
+  py: YearlyIncomeInput,
+  netFallback: number,
+): number {
+  const profile = profileTypeFor(draft);
+  if (profile === "Salaried") {
+    const gross = draft.grossSalary !== "" ? Number(draft.grossSalary) : 0;
+    return gross > 0 ? gross * 12 : netFallback;
+  }
+  const grossDocAvg = computePhase1GrossAverageIncome(cy, py);
+  if (grossDocAvg > 0) return grossDocAvg;
+  const cyDraft = Number(profile === "Company" ? draft.companyCurrentITRAmount : draft.currentITRAmount) || 0;
+  const pyDraft = Number(profile === "Company" ? draft.companyPrevITRAmount : draft.prevITRAmount) || 0;
+  if (cyDraft > 0 && pyDraft > 0) return (cyDraft + pyDraft) / 2;
+  return Math.max(cyDraft, pyDraft, netFallback);
+}
+
+function recomputePhase2Foir(
+  draft: Draft,
+  cy: YearlyIncomeInput,
+  py: YearlyIncomeInput,
+  phase1AverageIncome: number,
+): Phase2FoirCalculationResponse {
+  const occupation = profileTypeFor(draft);
+  const emi = Number(draft.existingEmi || 0);
+  const netIncome = effectiveAnnualIncomeForFoir(draft, phase1AverageIncome);
+  const grossCategorizationIncome = effectiveCategorizationAnnualIncome(draft, cy, py, netIncome);
+  return computePhase2FoirResult(netIncome, occupation, emi, grossCategorizationIncome);
 }
 
 
@@ -814,10 +870,12 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
   setExistingEmi: (amount) =>
     set((state) => {
       const draft = { ...state.draft, existingEmi: amount };
-      const occupation = profileTypeFor(draft);
-      const emi = Number(amount || 0);
-      const income = effectiveAnnualIncomeForFoir(draft, state.phase1IncomeResult.average_income);
-      const phase2FoirResult = computePhase2FoirResult(income, occupation, emi);
+      const phase2FoirResult = recomputePhase2Foir(
+        draft,
+        state.currentYearDocData,
+        state.prevYearDocData,
+        state.phase1IncomeResult.average_income,
+      );
       return { draft, phase2FoirResult };
     }),
 
@@ -826,10 +884,12 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
       const current = year === "current" ? { ...state.currentYearDocData, ...patch } : state.currentYearDocData;
       const prev = year === "previous" ? { ...state.prevYearDocData, ...patch } : state.prevYearDocData;
       const phase1IncomeResult = computePhase1IncomeResult(current, prev);
-      const occupation = profileTypeFor(state.draft);
-      const emi = Number(state.draft.existingEmi || 0);
-      const income = effectiveAnnualIncomeForFoir(state.draft, phase1IncomeResult.average_income);
-      const phase2FoirResult = computePhase2FoirResult(income, occupation, emi);
+      const phase2FoirResult = recomputePhase2Foir(
+        state.draft,
+        current,
+        prev,
+        phase1IncomeResult.average_income,
+      );
 
       return {
         currentYearDocData: current,
@@ -872,20 +932,79 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
       if (key === "addressProofType") {
         draft.aadhaarNumber = "";
       }
+      let currentYearDocData = state.currentYearDocData;
+      let prevYearDocData = state.prevYearDocData;
+      let phase1IncomeResult = state.phase1IncomeResult;
+      let coiRecords = state.coiRecords;
+      let itrRecords = state.itrRecords;
+      let coiVerified = state.coiVerified;
+      let itrVerified = state.itrVerified;
+      let payslipVerified = state.payslipVerified;
+      let result = state.result;
+
+      const profileChanged =
+        (key === "occupation" && value !== state.draft.occupation) ||
+        (key === "entityType" && value !== state.draft.entityType) ||
+        (key === "businessEntityType" && profileTypeFor(draft) !== profileTypeFor(state.draft));
+
+      if (profileChanged) {
+        // Clear stale income, uploaded document records, and prior evaluation from the old profile.
+        draft.grossSalary = INITIAL_DRAFT.grossSalary;
+        draft.netSalary = INITIAL_DRAFT.netSalary;
+        draft.salariedCurrentYearItr = INITIAL_DRAFT.salariedCurrentYearItr;
+        draft.salariedPreviousYearItr = INITIAL_DRAFT.salariedPreviousYearItr;
+        draft.rentalIncomeAmount = INITIAL_DRAFT.rentalIncomeAmount;
+        draft.rentalCurrentYearItr = INITIAL_DRAFT.rentalCurrentYearItr;
+        draft.rentalPreviousYearItr = INITIAL_DRAFT.rentalPreviousYearItr;
+        draft.currentITRAmount = INITIAL_DRAFT.currentITRAmount;
+        draft.prevITRAmount = INITIAL_DRAFT.prevITRAmount;
+        draft.businessItrYears = INITIAL_DRAFT.businessItrYears;
+        draft.annualAgriculturalIncome = INITIAL_DRAFT.annualAgriculturalIncome;
+        draft.companyCurrentITRAmount = INITIAL_DRAFT.companyCurrentITRAmount;
+        draft.companyPrevITRAmount = INITIAL_DRAFT.companyPrevITRAmount;
+        draft.businessItrYearsCompany = INITIAL_DRAFT.businessItrYearsCompany;
+
+        currentYearDocData = INITIAL_YEARLY_INCOME;
+        prevYearDocData = INITIAL_YEARLY_INCOME;
+        phase1IncomeResult = computePhase1IncomeResult(INITIAL_YEARLY_INCOME, INITIAL_YEARLY_INCOME);
+        coiRecords = {};
+        itrRecords = {};
+        coiVerified = null;
+        itrVerified = null;
+        payslipVerified = null;
+        result = null;
+      }
+
       let phase2FoirResult = state.phase2FoirResult;
       if (
+        profileChanged ||
         key === "existingEmi" ||
         key === "occupation" ||
         key === "entityType" ||
         key === "netSalary" ||
         key === "grossSalary"
       ) {
-        const occupation = profileTypeFor(draft);
-        const emi = Number(draft.existingEmi || 0);
-        const income = effectiveAnnualIncomeForFoir(draft, state.phase1IncomeResult.average_income);
-        phase2FoirResult = computePhase2FoirResult(income, occupation, emi);
+        phase2FoirResult = recomputePhase2Foir(
+          draft,
+          currentYearDocData,
+          prevYearDocData,
+          phase1IncomeResult.average_income,
+        );
       }
-      return { draft, phase2FoirResult, error: null };
+      return {
+        draft,
+        currentYearDocData,
+        prevYearDocData,
+        phase1IncomeResult,
+        phase2FoirResult,
+        coiRecords,
+        itrRecords,
+        coiVerified,
+        itrVerified,
+        payslipVerified,
+        result,
+        error: null,
+      };
     }),
 
 
@@ -906,10 +1025,12 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
         draft.existingEmi = Number(fields.totalActiveEmi);
       }
 
-      const occupation = profileTypeFor(draft);
-      const emi = Number(draft.existingEmi || 0);
-      const income = effectiveAnnualIncomeForFoir(draft, state.phase1IncomeResult?.average_income ?? 0);
-      const phase2FoirResult = computePhase2FoirResult(income, occupation, emi);
+      const phase2FoirResult = recomputePhase2Foir(
+        draft,
+        state.currentYearDocData,
+        state.prevYearDocData,
+        state.phase1IncomeResult?.average_income ?? 0,
+      );
 
       return { draft, phase2FoirResult, cibilVerified: { filename, evidence: fields }, error: null };
     }),
@@ -961,9 +1082,12 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
       const occupation = profileTypeFor(draft);
       let phase2FoirResult = state.phase2FoirResult;
       if (occupation === "Salaried") {
-        const emi = Number(draft.existingEmi || 0);
-        const income = effectiveAnnualIncomeForFoir(draft, state.phase1IncomeResult.average_income);
-        phase2FoirResult = computePhase2FoirResult(income, occupation, emi);
+        phase2FoirResult = recomputePhase2Foir(
+          draft,
+          state.currentYearDocData,
+          state.prevYearDocData,
+          state.phase1IncomeResult.average_income,
+        );
       }
 
       return { draft, phase2FoirResult, payslipVerified: { filename, evidence: fields }, error: null };
@@ -1052,11 +1176,12 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
   },
 
   submit: async () => {
-    const { draft, phase1IncomeResult, tenantUuid } = get();
+    const { draft, currentYearDocData, prevYearDocData, phase1IncomeResult, tenantUuid } = get();
     set({ submitting: true, error: null });
     try {
+      const grossAvgIncome = computePhase1GrossAverageIncome(currentYearDocData, prevYearDocData);
       const result = await evaluateOnboardingForm(
-        buildPayload(draft, phase1IncomeResult.average_income),
+        buildPayload(draft, phase1IncomeResult.average_income, grossAvgIncome),
         undefined,
         tenantUuid
       );

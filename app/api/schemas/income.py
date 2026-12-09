@@ -133,7 +133,12 @@ class Phase2FoirCalculationRequest(BaseModel):
     """Request for Phase 2 Bank-specific FOIR calculation."""
 
     average_income: float = Field(
-        ge=0.0, description="2-Year Average Income derived from Phase 1"
+        ge=0.0, description="Net 2-Year Average Income derived from Phase 1"
+    )
+    categorization_income: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        description="Optional Gross Annual Income used to categorize bank FOIR tiers",
     )
     occupation: str = Field(
         default="Self-Employed",

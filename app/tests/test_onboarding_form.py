@@ -455,3 +455,137 @@ def test_banking_accepts_loan_amount_required_and_tenure_months():
         OnboardingFormRequest.model_validate(
             _deep_merge(INDIVIDUAL_SALARIED, {"banking": {"tenureMonths": 0}})
         )
+
+
+def test_self_employed_foir_uses_both_itrs_and_phase1_assessed_income():
+    base_se = _deep_merge(
+        INDIVIDUAL_SALARIED,
+        {
+            "occupation": {
+                "profileType": "Self-Employed",
+                "officeAddressType": "Same",
+                "businessEstablishmentDate": "2019-01-10",
+                "currentITRAmount": 575433.0,
+                "prevITRAmount": 322412.0,
+                "businessItrAmount": 5,
+                "businessProof": "GSTIN: 29AAAAA0000A1Z5",
+            },
+            "banking": {"existingEmi": 2200.0},
+        },
+    )
+    base_se["occupation"] = {
+        k: v for k, v in base_se["occupation"].items()
+        if k not in ("employerType", "tenureBand", "grossSalary", "salaryMode",
+                     "form16Status", "form16Years")
+    }
+
+    resp = client.post(
+        "/api/v1/onboarding/evaluate/form",
+        json=base_se,
+        headers={"X-Tenant-ID": "tenant_beta"},
+    )
+    assert resp.status_code == 200
+    boi = resp.json()["foir_assessment"]["BOI"]
+    assert boi["base_income"] == pytest.approx(37410.21, abs=0.01)
+    assert boi["foir_based_income"] == pytest.approx(22446.13, abs=0.01)
+    assert boi["final_processed_income"] == pytest.approx(20246.13, abs=0.01)
+
+    # When Phase 1 assessedAnnualIncome is sent alongside unadjusted Step 3 ITR,
+    # Phase 2 & 3 must match Phase 1's assessed net income.
+    with_phase1 = _deep_merge(
+        base_se,
+        {
+            "occupation": {"currentITRAmount": 640310.0, "prevITRAmount": 0.0},
+            "assessedAnnualIncome": 448922.5,
+        },
+    )
+    resp2 = client.post(
+        "/api/v1/onboarding/evaluate/form",
+        json=with_phase1,
+        headers={"X-Tenant-ID": "tenant_beta"},
+    )
+    assert resp2.status_code == 200
+    boi2 = resp2.json()["foir_assessment"]["BOI"]
+    assert boi2["base_income"] == pytest.approx(37410.21, abs=0.01)
+    assert boi2["final_processed_income"] == pytest.approx(20246.13, abs=0.01)
+
+
+def test_salaried_gross_categorizes_and_net_calculates():
+    # Gross 60,000/mo (> 50k -> BOB 70%, BOM 65%) while Net is 45,000/mo (base_income)
+    submission = _deep_merge(
+        INDIVIDUAL_SALARIED,
+        {
+            "occupation": {
+                "grossSalary": 60000.0,
+                "netSalary": 45000.0,
+            }
+        },
+    )
+    resp = client.post(
+        "/api/v1/onboarding/evaluate/form",
+        json=submission,
+        headers={"X-Tenant-ID": "tenant_beta"},
+    )
+    assert resp.status_code == 200
+    foir = resp.json()["foir_assessment"]
+    assert foir["BOB"]["foir_percentage"] == 0.70
+    assert foir["BOB"]["base_income"] == 45000.0
+    assert foir["BOB"]["foir_based_income"] == 31500.0
+    assert foir["BOM"]["foir_percentage"] == 0.65
+    assert foir["BOM"]["foir_based_income"] == 29250.0
+
+
+def test_self_employed_gross_categorizes_and_net_calculates_via_form():
+    se = _deep_merge(
+        INDIVIDUAL_SALARIED,
+        {
+            "occupation": {
+                "profileType": "Self-Employed",
+                "officeAddressType": "Same",
+                "businessEstablishmentDate": "2019-01-10",
+                "currentITRAmount": 640310.0,
+                "prevITRAmount": 374140.0,
+                "businessItrAmount": 5,
+                "businessProof": "GSTIN: 29AAAAA0000A1Z5",
+            },
+            "banking": {"existingEmi": 2200.0},
+            "grossAnnualIncome": 650000.0,
+            "assessedAnnualIncome": 448922.5,
+        },
+    )
+    se["occupation"] = {
+        k: v for k, v in se["occupation"].items()
+        if k not in ("employerType", "tenureBand", "grossSalary", "salaryMode",
+                     "form16Status", "form16Years")
+    }
+    resp = client.post(
+        "/api/v1/onboarding/evaluate/form",
+        json=se,
+        headers={"X-Tenant-ID": "tenant_beta"},
+    )
+    assert resp.status_code == 200
+    bob = resp.json()["foir_assessment"]["BOB"]
+    assert bob["foir_percentage"] == 0.80
+    assert bob["base_income"] == pytest.approx(37410.21, abs=0.01)
+    assert bob["foir_based_income"] == pytest.approx(29928.17, abs=0.01)
+    assert bob["final_processed_income"] == pytest.approx(27728.17, abs=0.01)
+
+
+def test_salaried_payslip_proof_accepted_without_form16():
+    submission = _deep_merge(
+        INDIVIDUAL_SALARIED,
+        {"occupation": {"form16Status": "Payslip"}},
+    )
+    submission["occupation"] = {
+        k: v for k, v in submission["occupation"].items() if k != "form16Years"
+    }
+    resp = client.post(
+        "/api/v1/onboarding/evaluate/form",
+        json=submission,
+        headers={"X-Tenant-ID": "tenant_beta"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["overall_eligible"] is True
+    for bank in ("BOI", "BOB", "BOM", "IOB", "INDIAN_BANK"):
+        assert body["bank_eligibility"][bank] is True

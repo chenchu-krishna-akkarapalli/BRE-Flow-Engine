@@ -709,7 +709,7 @@ def _evaluate_bank(inp: Dict[str, Any], code: str, policy: Dict[str, Any]) -> Li
             check("EMP-SAL-207", "No Income Proof Segment", "Employment - Salaried",
                   policy["allow_no_income_proof"], "No Income Proof", policy["allow_no_income_proof"],
                   f"{code} requires valid income proof; no-income-proof profile is not accepted.")
-        elif inp["income_proof"] != "ITR":
+        elif inp["income_proof"] not in ("ITR", "Payslip"):
             f16_years = float(inp.get("form_16_years") if inp.get("form_16_years") is not None else 0.0)
             check("EMP-SAL-206", "Form-16 History", "Employment - Salaried",
                   f16_years >= policy["form16_years_required"],
@@ -1002,9 +1002,11 @@ class BREEngineService:
         age_raw = payload.get("age", 30)
         age = int(age_raw) if age_raw is not None else 30
 
-        salary_raw = payload.get("net_monthly_salary")
+        # Categorize eligibility rules against Gross Monthly Salary first; fall
+        # back to net salary only when gross_salary is absent.
+        salary_raw = payload.get("gross_salary")
         if salary_raw is None:
-            salary_raw = payload.get("gross_salary")
+            salary_raw = payload.get("net_monthly_salary")
         try:
             salary_val = float(salary_raw) if salary_raw is not None else 30000.0
         except (ValueError, TypeError):
@@ -1076,8 +1078,8 @@ class BREEngineService:
             "no_income_proof": payload.get("no_income_proof_segment", False),
             "government_employee": payload.get("government_employee", False),
             "form_16_years": form_16_years,
-            # "Form 16" | "ITR" | "No Income Proof". An ITR proves income
-            # without a Form-16 history, so col 55 does not apply to it.
+            # "Payslip" | "Form 16" | "ITR" | "No Income Proof". Payslip/ITR prove
+            # income without Form-16 history, so col 55 does not apply to them.
             "income_proof": payload.get("income_proof", "Form 16"),
             # Which lender the car loan runs with, not merely that one exists:
             # EXB-702 is bank-specific, so an unnamed lender binds nobody.

@@ -434,7 +434,11 @@ class SalariedOccupation(FormModel):
             "prev_company_joining": (
                 self.prev_company_joining.isoformat() if self.prev_company_joining else None
             ),
-            "form_16_years": FORM_16_ABSENT_YEARS if no_income_proof else (self.form_16_years or 0),
+            "form_16_years": (
+                FORM_16_ABSENT_YEARS
+                if (no_income_proof or self.form_16_status is Form16Status.PAYSLIP)
+                else (self.form_16_years or 0)
+            ),
             "no_income_proof_segment": no_income_proof,
             # Suppresses the two experience rules only; every other salaried
             # rule (salary floor, payment mode, Form-16 history) still binds.
@@ -1005,6 +1009,12 @@ class OnboardingFormRequest(FormModel):
     occupation: OccupationStep
     banking: BankingBureauStep
     co_applicant: Optional[CoApplicantStep] = Field(default=None, alias="coApplicant")
+    assessed_annual_income: Optional[float] = Field(
+        default=None, alias="assessedAnnualIncome", ge=0.0
+    )
+    gross_annual_income: Optional[float] = Field(
+        default=None, alias="grossAnnualIncome", ge=0.0
+    )
 
     @model_validator(mode="after")
     def _validate_entity_branching(self) -> "OnboardingFormRequest":

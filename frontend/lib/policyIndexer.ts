@@ -48,57 +48,57 @@ export class PolicyIndex {
     // 1. Bank of Baroda (BOB)
     this.register("BOB", (isSalaried, averageIncome, gmi) => {
       if (isSalaried) {
-        if (gmi <= 50000) return { foirPct: 0.6, desc: "NMI ≤ ₹50,000 (60%)" };
-        if (gmi <= 150000) return { foirPct: 0.7, desc: "NMI ₹50,000 – ₹1,50,000 (70%)" };
-        return { foirPct: 0.8, desc: "NMI > ₹1,50,000 (80%)" };
+        if (gmi <= 50000) return { foirPct: 0.6, desc: "Gross Monthly Income ≤ ₹50,000 (60%)" };
+        if (gmi <= 150000) return { foirPct: 0.7, desc: "Gross Monthly Income ₹50,000 – ₹1,50,000 (70%)" };
+        return { foirPct: 0.8, desc: "Gross Monthly Income > ₹1,50,000 (80%)" };
       }
-      if (averageIncome < 600000) return { foirPct: 0.6, desc: "Avg Annual Income < ₹6 Lakh (60%)" };
-      return { foirPct: 0.8, desc: "Avg Annual Income ≥ ₹6 Lakh (80%)" };
+      if (averageIncome < 600000) return { foirPct: 0.6, desc: "Avg Gross Annual Income < ₹6 Lakh (60%)" };
+      return { foirPct: 0.8, desc: "Avg Gross Annual Income ≥ ₹6 Lakh (80%)" };
     });
 
     // 2. Bank of Maharashtra (BOM)
     this.register("BOM", (isSalaried, averageIncome, gmi) => {
       if (isSalaried) {
-        if (gmi <= 50000) return { foirPct: 0.6, desc: "NMI ≤ ₹50,000 (60%)" };
-        if (gmi <= 100000) return { foirPct: 0.65, desc: "NMI ₹50,000 – ₹1,00,000 (65%)" };
-        if (gmi <= 200000) return { foirPct: 0.7, desc: "NMI ₹1,00,000 – ₹2,00,000 (70%)" };
-        if (gmi <= 500000) return { foirPct: 0.75, desc: "NMI ₹2,00,000 – ₹5,00,000 (75%)" };
-        return { foirPct: 0.8, desc: "NMI > ₹5,00,000 (80%)" };
+        if (gmi <= 50000) return { foirPct: 0.6, desc: "Gross Monthly Income ≤ ₹50,000 (60%)" };
+        if (gmi <= 100000) return { foirPct: 0.65, desc: "Gross Monthly Income ₹50,000 – ₹1,00,000 (65%)" };
+        if (gmi <= 200000) return { foirPct: 0.7, desc: "Gross Monthly Income ₹1,00,000 – ₹2,00,000 (70%)" };
+        if (gmi <= 500000) return { foirPct: 0.75, desc: "Gross Monthly Income ₹2,00,000 – ₹5,00,000 (75%)" };
+        return { foirPct: 0.8, desc: "Gross Monthly Income > ₹5,00,000 (80%)" };
       }
-      if (averageIncome < 600000) return { foirPct: 0.6, desc: "Avg Annual Income < ₹6 Lakh (60%)" };
-      if (averageIncome < 1200000) return { foirPct: 0.65, desc: "Avg Annual Income ₹6L – ₹12L (65%)" };
-      if (averageIncome < 2400000) return { foirPct: 0.7, desc: "Avg Annual Income ₹12L – ₹24L (70%)" };
-      if (averageIncome < 6000000) return { foirPct: 0.75, desc: "Avg Annual Income ₹24L – ₹60L (75%)" };
-      return { foirPct: 0.8, desc: "Avg Annual Income ≥ ₹60 Lakh (80%)" };
+      if (averageIncome < 600000) return { foirPct: 0.6, desc: "Avg Gross Annual Income < ₹6 Lakh (60%)" };
+      if (averageIncome < 1200000) return { foirPct: 0.65, desc: "Avg Gross Annual Income ₹6L – ₹12L (65%)" };
+      if (averageIncome < 2400000) return { foirPct: 0.7, desc: "Avg Gross Annual Income ₹12L – ₹24L (70%)" };
+      if (averageIncome < 6000000) return { foirPct: 0.75, desc: "Avg Gross Annual Income ₹24L – ₹60L (75%)" };
+      return { foirPct: 0.8, desc: "Avg Gross Annual Income ≥ ₹60 Lakh (80%)" };
     });
 
     // 3. Bank of India (BOI)
-    this.register("BOI", (isSalaried, _avg, gmi) => {
+    this.register("BOI", (isSalaried, averageIncome, gmi) => {
       if (isSalaried) {
-        if (gmi < 100000) return { foirPct: 0.6, desc: "NMI < ₹1 Lakh (60%)" };
-        if (gmi <= 500000) return { foirPct: 0.7, desc: "NMI ₹1 Lakh – ₹5 Lakh (70%)" };
-        return { foirPct: 0.75, desc: "NMI > ₹5 Lakh (75%)" };
+        if (gmi < 100000) return { foirPct: 0.6, desc: "Gross Monthly Income < ₹1 Lakh (60%)" };
+        if (gmi <= 500000) return { foirPct: 0.7, desc: "Gross Monthly Income ₹1 Lakh – ₹5 Lakh (70%)" };
+        return { foirPct: 0.75, desc: "Gross Monthly Income > ₹5 Lakh (75%)" };
       }
-      if (gmi < 100000) return { foirPct: 0.6, desc: "Converted GMI < ₹1 Lakh (60%)", notes: "Evaluated on converted monthly income" };
-      if (gmi <= 500000) return { foirPct: 0.7, desc: "Converted GMI ₹1L – ₹5L (70%)", notes: "Evaluated on converted monthly income" };
-      return { foirPct: 0.75, desc: "Converted GMI > ₹5 Lakh (75%)", notes: "Evaluated on converted monthly income" };
+      if (averageIncome < 1200000) return { foirPct: 0.6, desc: "Avg Gross Annual Income < ₹12 Lakh (60%)" };
+      if (averageIncome <= 6000000) return { foirPct: 0.7, desc: "Avg Gross Annual Income ₹12L – ₹60L (70%)" };
+      return { foirPct: 0.75, desc: "Avg Gross Annual Income > ₹60 Lakh (75%)" };
     });
 
     // 4. Indian Overseas Bank (IOB)
-    this.register("IOB", (isSalaried, _avg, gmi) => {
+    this.register("IOB", (isSalaried, averageIncome, gmi) => {
       if (isSalaried) {
-        if (gmi <= 100000) return { foirPct: 0.6, desc: "NMI ≤ ₹1 Lakh (60%)" };
-        return { foirPct: 0.7, desc: "NMI > ₹1 Lakh (70%)", notes: "Requires DGM Approval" };
+        if (gmi <= 100000) return { foirPct: 0.6, desc: "Gross Monthly Income ≤ ₹1 Lakh (60%)" };
+        return { foirPct: 0.7, desc: "Gross Monthly Income > ₹1 Lakh (70%)", notes: "Requires DGM Approval" };
       }
-      if (gmi <= 100000) return { foirPct: 0.6, desc: "Converted GMI ≤ ₹1 Lakh (60%)", notes: "Evaluated on converted monthly income" };
-      return { foirPct: 0.7, desc: "Converted GMI > ₹1 Lakh (70%)", notes: "Requires DGM Approval" };
+      if (averageIncome <= 1200000) return { foirPct: 0.6, desc: "Avg Gross Annual Income ≤ ₹12 Lakh (60%)" };
+      return { foirPct: 0.7, desc: "Avg Gross Annual Income > ₹12 Lakh (70%)", notes: "Requires DGM Approval" };
     });
 
     // 5. Indian Bank (INDIAN / INDIAN_BANK)
     const indianBankEvaluator: PolicyEvaluator = (isSalaried, averageIncome, gmi) => {
       const ref = (isSalaried && averageIncome > 15000000) ? gmi : averageIncome;
-      if (ref < 1500000) return { foirPct: 0.6, desc: "Income < ₹15 Lakhs (60%)" };
-      return { foirPct: 0.7, desc: "Income ≥ ₹15 Lakhs (70%)", notes: "Subject to ₹50,000 minimum net take-home surplus condition" };
+      if (ref < 1500000) return { foirPct: 0.6, desc: "Gross Annual Income < ₹15 Lakhs (60%)" };
+      return { foirPct: 0.7, desc: "Gross Annual Income ≥ ₹15 Lakhs (70%)", notes: "Subject to ₹50,000 minimum net take-home surplus condition" };
     };
     this.register("INDIAN", indianBankEvaluator);
     this.register("INDIAN_BANK", indianBankEvaluator);
@@ -136,15 +136,21 @@ export class PolicyIndex {
   }
 
   /**
-   * Evaluates all supported banks against an assessed income and ongoing EMI.
+   * Evaluates all supported banks against an assessed net income, ongoing EMI,
+   * and optional gross categorization income for FOIR tier selection.
    */
   public static evaluateAll(
     averageIncome: number,
     occupation: string,
     existingEmi: number,
+    categorizationIncome?: number,
   ): Phase2FoirCalculationResponse {
     const isSalaried = occupation.toLowerCase().includes("salaried");
     const workType = isSalaried ? "Salaried" : "Self-Employed";
+    const catIncome =
+      categorizationIncome !== undefined && categorizationIncome > 0
+        ? categorizationIncome
+        : averageIncome;
     const averageMonthly = Math.round((averageIncome / 12) * 100) / 100;
     const baseIncome = averageMonthly;
     const emi = Math.max(0, Number(existingEmi) || 0);
@@ -152,7 +158,7 @@ export class PolicyIndex {
     const results: Record<string, BankFoirDetail> = {};
 
     for (const code of SUPPORTED_POLICY_BANKS) {
-      const { foirPct, desc, notes } = this.getFoirRatio(code, workType, averageIncome);
+      const { foirPct, desc, notes } = this.getFoirRatio(code, workType, catIncome);
       const foirBasedIncome = Math.round(baseIncome * foirPct * 100) / 100;
       const finalProcessed = Math.round((foirBasedIncome - emi) * 100) / 100;
 

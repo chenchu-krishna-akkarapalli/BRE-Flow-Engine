@@ -316,7 +316,8 @@ async def evaluate_onboarding_form(
         db, form, engine_payload, evaluation, tenant_id
     )
 
-    # Compute Phase 2 bank-specific FOIR and processed income assessment
+    # Compute Phase 2 bank-specific FOIR and processed income assessment:
+    # categorize FOIR tiers on Gross income, calculate capacity on Net income.
     profile_type = getattr(form.occupation, "profile_type", "Self-Employed")
     if profile_type == "Salaried":
         net_sal = getattr(form.occupation, "net_salary", None)
@@ -329,20 +330,29 @@ async def evaluate_onboarding_form(
             else:
                 monthly_salary = float(getattr(form.occupation, "gross_salary", 0.0) or 0.0)
         annual_inc = monthly_salary * 12.0
-    elif profile_type == "Company":
-        cy = float(getattr(form.occupation, "company_current_itr_amount", 0.0) or 0.0)
-        py = float(getattr(form.occupation, "company_prev_itr_amount", 0.0) or 0.0)
-        annual_inc = (cy + py) / 2.0 if (cy + py) > 0 else max(cy, py)
+        gross_sal = float(getattr(form.occupation, "gross_salary", 0.0) or 0.0)
+        gross_annual_inc = (gross_sal * 12.0) if gross_sal > 0 else annual_inc
     else:
-        cy = float(getattr(form.occupation, "current_itr_amount", 0.0) or 0.0)
-        py = float(getattr(form.occupation, "previous_itr_amount", 0.0) or 0.0)
-        annual_inc = (cy + py) / 2.0 if (cy + py) > 0 else max(cy, py)
+        cy = float(engine_payload.get("current_itr") or 0.0)
+        py = float(engine_payload.get("previous_itr") or 0.0)
+        itr_avg = (cy + py) / 2.0 if (cy > 0 and py > 0) else max(cy, py)
+        gross_annual_inc = (
+            float(form.gross_annual_income)
+            if form.gross_annual_income is not None and form.gross_annual_income > 0
+            else itr_avg
+        )
+        annual_inc = (
+            float(form.assessed_annual_income)
+            if form.assessed_annual_income is not None and form.assessed_annual_income > 0
+            else itr_avg
+        )
 
     existing_emi = float(getattr(form.banking, "existing_emi", 0.0) or 0.0)
     foir_result = foir_service.calculate_phase2_foir(
         average_income=annual_inc,
         occupation=profile_type,
         existing_emi=existing_emi,
+        categorization_income=gross_annual_inc,
     )
     # Phase 3: rate from each bank's CIBIL table -> eligible loan for the tenure.
     foir_assessment = loan_eligibility_service.apply_all(
@@ -350,6 +360,9 @@ async def evaluate_onboarding_form(
         cibil_score=form.banking.cibil_score,
         loan_amount_required=form.banking.loan_amount_required,
         tenure_months=form.banking.tenure_months,
+        gross_monthly_income=gross_annual_inc / 12.0,
+        annual_income=gross_annual_inc,
+        is_govt_or_psu=bool(getattr(form.occupation, "is_government_employee", False)),
     )
 
     total_time_ms = round((time.perf_counter() - start_time) * 1000, 3)
@@ -616,6 +629,7 @@ async def calculate_phase2_foir(
         average_income=payload.average_income,
         occupation=payload.occupation,
         existing_emi=payload.existing_emi,
+        categorization_income=payload.categorization_income,
     )
 
 

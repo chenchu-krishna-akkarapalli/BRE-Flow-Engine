@@ -58,7 +58,7 @@ export interface SalariedOccupation {
   grossSalary: number;
   netSalary?: number;
   salaryMode: "Salary payment mode- Bank Credit" | "Salary payment mode-Cash";
-  form16Status: "Form 16" | "ITR" | "No Income Proof";
+  form16Status: "Payslip" | "Form 16" | "ITR" | "No Income Proof";
   // Years of Form 16 on file — required only when Form 16 is claimed.
   form16Years?: number;
   // Required instead of form16Years when the proof offered is an ITR.
@@ -157,6 +157,8 @@ export interface OnboardingFormRequest {
   occupation: Occupation;
   banking: BankingStep;
   coApplicant?: CoApplicantStep;
+  assessedAnnualIncome?: number;
+  grossAnnualIncome?: number;
 }
 
 export interface RejectionReason {

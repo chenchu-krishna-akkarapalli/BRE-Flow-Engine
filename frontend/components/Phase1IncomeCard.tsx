@@ -15,7 +15,7 @@ import {
   RefreshCw,
   TrendingUp,
 } from "lucide-react";
-import { useOnboardingStore } from "@/store/useOnboardingStore";
+import { computePhase1GrossAverageIncome, useOnboardingStore } from "@/store/useOnboardingStore";
 import { calculatePhase1Income } from "@/lib/api";
 import type { YearlyIncomeInput } from "@/lib/types";
 
@@ -47,6 +47,8 @@ export function Phase1IncomeCard() {
   const cyBreakdown = phase1Result.current_year_breakdown;
   const pyBreakdown = phase1Result.previous_year_breakdown;
   const avgIncome = phase1Result.average_income;
+  const avgGrossIncome = computePhase1GrossAverageIncome(currentYearDocData, prevYearDocData);
+  const hasBothGrossYears = cyBreakdown.total_income > 0 && pyBreakdown.total_income > 0;
 
   async function handleVerifyWithServer() {
     setServerVerifying(true);
@@ -149,42 +151,76 @@ export function Phase1IncomeCard() {
         </div>
       )}
 
-      {/* 2-Year Average Income Hero Highlight */}
-      <div className="grid gap-4 rounded-xl border border-brand-200 bg-brand-50/70 p-4 sm:grid-cols-3 sm:items-center">
-        <div className="sm:col-span-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-brand-700">
-            <TrendingUp size={14} />
-            <span>Assessed 2-Year Average Income</span>
+      {/* 2-Year Average Gross & Net Income Summary */}
+      <div className="space-y-3">
+        <div className="grid gap-4 sm:grid-cols-2">
+          {/* Average Gross Income (Categorization) */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
+                <TrendingUp size={14} className="text-slate-600" />
+                <span>Average Gross Income</span>
+              </div>
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[0.625rem] font-semibold text-slate-700">
+                Used for Categorization
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
+              <span className="font-mono text-2xl sm:text-3xl font-black text-ink">
+                {formatCurrency(avgGrossIncome)}
+              </span>
+              <span className="text-xs text-ink-subtle font-medium">
+                / year average
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[0.75rem] text-ink-subtle">
+              <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-ink">
+                ₹{Math.round(avgGrossIncome / 12).toLocaleString("en-IN")} / mo
+              </span>
+              <span>•</span>
+              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold text-ink">
+                {hasBothGrossYears
+                  ? `(${formatCurrency(cyBreakdown.total_income)} + ${formatCurrency(pyBreakdown.total_income)}) / 2`
+                  : `${formatCurrency(avgGrossIncome)} (without reductions)`}
+              </code>
+            </div>
           </div>
-          <div className="mt-1 flex flex-wrap items-baseline gap-3">
-            <span className="font-mono text-2xl sm:text-3xl font-black text-brand-950">
-              {formatCurrency(avgIncome)}
-            </span>
-            <span className="text-xs text-brand-800 font-medium">
-              / year average
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100/90 px-2.5 py-1 text-xs font-mono font-bold text-emerald-950 border border-emerald-300/80">
-              ₹{Math.round(avgIncome / 12).toLocaleString("en-IN")} / mo (CRE Base Assessed)
-            </span>
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[0.75rem] text-brand-800">
-            <span>Formula:</span>
-            <code className="rounded bg-brand-100/80 px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold">
-              ({formatCurrency(cyBreakdown.final_yearly_income)} + {formatCurrency(pyBreakdown.final_yearly_income)}) / 2
-            </code>
-            <span className="text-brand-600 font-medium">•</span>
-            <span>Monthly:</span>
-            <code className="rounded bg-brand-100/80 px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold">
-              {formatCurrency(Math.round(avgIncome / 12))} / mo
-            </code>
+
+          {/* Average Net Income (Calculation) */}
+          <div className="rounded-xl border border-brand-200 bg-brand-50/70 p-4 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-brand-700">
+                <TrendingUp size={14} />
+                <span>Average Net Income</span>
+              </div>
+              <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[0.625rem] font-semibold text-emerald-800 border border-emerald-200">
+                Used for Calculation
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
+              <span className="font-mono text-2xl sm:text-3xl font-black text-brand-950">
+                {formatCurrency(avgIncome)}
+              </span>
+              <span className="text-xs text-brand-800 font-medium">
+                / year average
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[0.75rem] text-brand-800">
+              <span className="inline-flex items-center rounded-md bg-emerald-100/90 px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-emerald-950 border border-emerald-300/80">
+                ₹{Math.round(avgIncome / 12).toLocaleString("en-IN")} / mo (CRE Base Assessed)
+              </span>
+              <code className="rounded bg-brand-100/80 px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold">
+                ({formatCurrency(cyBreakdown.final_yearly_income)} + {formatCurrency(pyBreakdown.final_yearly_income)}) / 2
+              </code>
+            </div>
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 sm:items-end">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             onClick={handleApplyToApplication}
-            className="flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand-700 active:scale-[0.98]"
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand-700 active:scale-[0.98]"
           >
             <FileCheck size={15} />
             <span>Apply Net Income to Loan</span>

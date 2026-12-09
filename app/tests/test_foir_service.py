@@ -105,3 +105,36 @@ def test_phase2_api_endpoint():
     assert bob["foir_percentage"] == 0.60
     assert bob["foir_based_income"] == 30_000.0
     assert bob["final_processed_income"] == 20_000.0
+
+
+def test_boi_and_iob_self_employed_annual_categorization():
+    """Verify BOI & IOB categorize Self-Employed directly by Gross Annual Income."""
+    assert foir_service.get_bank_foir_ratio("BOI", "Self-Employed", 1_100_000)[0] == 0.60
+    assert foir_service.get_bank_foir_ratio("BOI", "Self-Employed", 1_500_000)[0] == 0.70
+    assert foir_service.get_bank_foir_ratio("BOI", "Self-Employed", 6_500_000)[0] == 0.75
+
+    assert foir_service.get_bank_foir_ratio("IOB", "Self-Employed", 1_200_000)[0] == 0.60
+    r_iob, _, notes = foir_service.get_bank_foir_ratio("IOB", "Self-Employed", 1_250_000)
+    assert r_iob == 0.70
+    assert "DGM Approval" in (notes or "")
+
+
+def test_categorize_on_gross_and_calculate_on_net():
+    """Gross income picks FOIR % tier while Net income computes FOIR capacity."""
+    # Self-Employed: Gross 6.5L -> BOB 80% (>= 6L), BOM 65% (6L-12L).
+    # Net = 4,48,922.50 -> 37,410.21/mo -> BOB = 37,410.21 * 0.80 = 29,928.17
+    res = foir_service.calculate_phase2_foir(
+        average_income=448_922.50,
+        occupation="Self-Employed",
+        existing_emi=2_200.0,
+        categorization_income=650_000.0,
+    )
+    bob = res.bank_foir_results["BOB"]
+    assert bob.foir_percentage == 0.80
+    assert bob.base_income == 37_410.21
+    assert bob.foir_based_income == 29_928.17
+    assert bob.final_processed_income == 27_728.17
+
+    bom = res.bank_foir_results["BOM"]
+    assert bom.foir_percentage == 0.65
+    assert bom.foir_based_income == 24_316.64

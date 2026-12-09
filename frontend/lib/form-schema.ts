@@ -86,9 +86,8 @@ export const SALARY_MODES = [
 ] as const;
 
 export const INCOME_PROOF = [
-  { value: "Form 16", label: "Form 16" },
+  { value: "Payslip", label: "Payslip" },
   { value: "ITR", label: "ITR" },
-  { value: "No Income Proof", label: "No income proof" },
 ] as const;
 
 // Shown only when the rental-income radio is Yes. "None" is not an option here

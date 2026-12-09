@@ -6,7 +6,7 @@ import { downloadApplicationExport } from "@/lib/api";
 import { redactDob, redactPan } from "@/lib/redact";
 import { STEP_PLAN, BANK_LABELS } from "@/lib/form-schema";
 import type { Draft } from "@/store/useOnboardingStore";
-import { clubbedCurrentItr, clubbedPreviousItr, isAgriculture, profileTypeFor, useOnboardingStore } from "@/store/useOnboardingStore";
+import { clubbedCurrentItr, clubbedPreviousItr, computePhase1GrossAverageIncome, isAgriculture, profileTypeFor, useOnboardingStore } from "@/store/useOnboardingStore";
 import type { EvaluationResponse } from "@/lib/types";
 
 function missedPaymentSummary(draft: Draft): string {
@@ -40,6 +40,9 @@ export function ReviewCard({
   const isCompany = draft.entityType === "Company";
   const plan = STEP_PLAN[draft.entityType];
   const phase1Result = useOnboardingStore((s) => s.phase1IncomeResult);
+  const currentYearDocData = useOnboardingStore((s) => s.currentYearDocData);
+  const prevYearDocData = useOnboardingStore((s) => s.prevYearDocData);
+  const avgGrossIncome = computePhase1GrossAverageIncome(currentYearDocData, prevYearDocData);
 
   const pan = isCompany ? draft.companyPan : draft.pan;
   const name = isCompany ? draft.companyName : draft.applicantName;
@@ -88,7 +91,7 @@ export function ReviewCard({
           ? [
               ["Profile Type", "Salaried Professional"],
               ["Job Tenure", draft.tenureBand],
-              ["Income Proof", draft.form16Status === "Form 16" ? `Form 16 (${draft.form16Years} yrs)` : "None"],
+              ["Income Proof", draft.form16Status === "Form 16" ? `Form 16 (${draft.form16Years} yrs)` : draft.form16Status],
               ["Monthly Gross Salary (Payslip)", draft.grossSalary ? `₹${Number(draft.grossSalary).toLocaleString("en-IN")}` : "—"],
               ["Monthly Net Salary (Take-home)", draft.netSalary ? `₹${Number(draft.netSalary).toLocaleString("en-IN")}` : "—"],
             ]
@@ -161,8 +164,9 @@ export function ReviewCard({
       rows: [
         ["Current Year Assessed Income", `₹${Math.round(phase1Result.income_current_year).toLocaleString("en-IN")}`],
         ["Previous Year Assessed Income", `₹${Math.round(phase1Result.income_previous_year).toLocaleString("en-IN")}`],
-        ["Assessed 2-Year Average Income", `₹${Math.round(phase1Result.average_income).toLocaleString("en-IN")}`],
-        ["CRE Base Monthly Income", `₹${Math.round(phase1Result.average_income / 12).toLocaleString("en-IN")} / mo`],
+        ["Average Gross Income", `₹${Math.round(avgGrossIncome).toLocaleString("en-IN")} / yr`],
+        ["Average Net Income", `₹${Math.round(phase1Result.average_income).toLocaleString("en-IN")} / yr`],
+        ["CRE Base Monthly Net Income", `₹${Math.round(phase1Result.average_income / 12).toLocaleString("en-IN")} / mo`],
         ["Existing Monthly EMI", draft.existingEmi ? `₹${Number(draft.existingEmi).toLocaleString("en-IN")}` : "₹0"],
       ],
     },
