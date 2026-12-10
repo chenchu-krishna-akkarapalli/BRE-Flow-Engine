@@ -135,12 +135,14 @@ function CoiYearCard({
       const speculationVal = Number(summary.speculation_income ?? 0) || 0;
 
       const partnerInterestVal = Number(
+        summary.interest_on_partners_capital ??
         otherSourcesSection.interest_on_partners_capital ??
         otherSourcesSection.details?.interest_on_partners_capital ??
         computation.interest_on_partners_capital ??
         0
       );
       const partnerRemunVal = Number(
+        summary.partner_remuneration ??
         otherSourcesSection.partner_remuneration ??
         otherSourcesSection.details?.partner_remuneration ??
         computation.partner_remuneration ??

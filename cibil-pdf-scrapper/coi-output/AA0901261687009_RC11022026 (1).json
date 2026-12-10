@@ -37,6 +37,8 @@
       "assessee_name": "Ravindra Kumar",
       "speculation_income": 0,
       "fno_income": 0,
+      "interest_on_partners_capital": 0,
+      "partner_remuneration": 0,
       "total_deductions_chapter_6a": 0
     },
     "assessee_info": {

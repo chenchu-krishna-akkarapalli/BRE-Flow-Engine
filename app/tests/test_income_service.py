@@ -199,6 +199,56 @@ def test_speculation_loss_is_not_deducted():
     assert breakdown.final_yearly_income == 500000 - 10000 - 13401
 
 
+def test_partner_income_from_coi_summary_is_added_back():
+    """Case 1: partner interest and remuneration extracted from the computation reach Phase 1."""
+    coi = {
+        "summary": {
+            "total_other_sources": 10_28_120,
+            "interest_on_partners_capital": 3_00_000,
+            "partner_remuneration": 7_20_000,
+        }
+    }
+    extracted = income_service.extract_from_documents(coi_payload=coi)
+    assert extracted.interest_on_partners_capital == 300000.0
+    assert extracted.partner_remuneration == 720000.0
+    breakdown = income_service.compute_yearly_income(extracted)
+    assert breakdown.income_from_other_sources == 8120.0
+
+
+def test_balance_sheet_partner_capital_gives_zero_partner_income():
+    """Case 2: the engine reports 0 when partner capital appears only in the balance sheet."""
+    coi = {
+        "summary": {
+            "total_other_sources": 5000,
+            "interest_on_partners_capital": 0,
+            "partner_remuneration": 0,
+        },
+        "financial_particulars": {"partners_members_own_capital": 94870},
+    }
+    extracted = income_service.extract_from_documents(coi_payload=coi)
+    assert extracted.interest_on_partners_capital == 0.0
+    assert extracted.partner_remuneration == 0.0
+    assert income_service.compute_yearly_income(extracted).income_from_other_sources == 5000.0
+
+
+def test_individual_coi_without_partner_fields_defaults_to_zero():
+    """Case 3: an older COI payload with no partner keys at all falls back to 0."""
+    extracted = income_service.extract_from_documents(
+        coi_payload={"summary": {"total_other_sources": 5000}}
+    )
+    assert extracted.interest_on_partners_capital == 0.0
+    assert extracted.partner_remuneration == 0.0
+
+
+def test_manual_override_beats_coi_partner_income():
+    extracted = income_service.extract_from_documents(
+        coi_payload={"summary": {"interest_on_partners_capital": 300000, "partner_remuneration": 720000}},
+        manual_overrides={"partner_remuneration": 100000},
+    )
+    assert extracted.interest_on_partners_capital == 300000.0
+    assert extracted.partner_remuneration == 100000.0
+
+
 def test_extract_speculation_from_coi_summary():
     extracted = income_service.extract_from_documents(
         coi_payload={"summary": {"speculation_income": 937, "fno_income": -19846}}

@@ -55,6 +55,9 @@ pub fn parse_document(
     );
     summary.speculation_income = speculation_business.as_ref().and_then(|s| s.profit_as_per_pnl).unwrap_or(0);
     summary.fno_income = fno_business.as_ref().and_then(|s| s.profit_as_per_pnl).unwrap_or(0);
+    let partner = partner_income(main_lines);
+    summary.interest_on_partners_capital = partner.interest_on_capital;
+    summary.partner_remuneration = partner.remuneration;
     let summary = Some(summary);
 
     Ok(CoiDocument {
@@ -250,6 +253,8 @@ fn build_credit_summary(
         declared_profit_44ad,
         speculation_income: 0,
         fno_income: 0,
+        interest_on_partners_capital: 0,
+        partner_remuneration: 0,
         total_salaries_gross,
         taxable_salary,
         total_other_sources,
@@ -492,6 +497,140 @@ fn business_segments(lines: &[Line]) -> (Option<BusinessSegmentIncome>, Option<B
     }
 
     (speculation, fno)
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct PartnerIncome {
+    interest_on_capital: i64,
+    remuneration: i64,
+}
+
+// Balance-sheet / capital-account headings open a region whose partner rows are balances, not income
+fn opens_balance_sheet(upper: &str) -> bool {
+    upper.contains("BALANCE SHEET")
+        || upper.contains("FINANCIAL PARTICULARS")
+        || upper.contains("ASSETS AND LIABILITIES")
+        || upper.contains("CAPITAL ACCOUNT")
+        || upper.contains("DETAIL OF ASSETS AND INCOME")
+}
+
+fn closes_balance_sheet(upper: &str) -> bool {
+    upper.contains("COMPUTATION OF TOTAL INCOME")
+        || upper.contains("COMPUTATION OF INCOME")
+        || upper.contains("PROFITS AND GAINS")
+        || upper.contains("INCOME FROM BUSINESS OR PROFESSION")
+}
+
+fn is_capital_balance_row(upper: &str) -> bool {
+    let squashed = upper.replace([' ', '\''], "");
+    squashed.contains("OWNCAPITAL")
+        || squashed.contains("PARTNER/MEMBER")
+        || squashed.contains("PARTNERS/MEMBERS")
+        || squashed.contains("CAPITALBAL")
+        || squashed.contains("CAPITALACCOUNT")
+}
+
+fn is_firm_block_start(upper: &str) -> bool {
+    if upper.contains("NATURE OF BUSINESS") || upper.contains("FIRM ONLY") {
+        return false;
+    }
+    let squashed = upper.replace(' ', "");
+    squashed.starts_with("FROMFIRM")
+        || squashed.contains("INCOMEFROMFIRM")
+        || squashed.contains("SHAREFROMFIRM")
+        || squashed.contains("INCOMEFROMTHEFIRM")
+        || squashed.contains("INCOMEFROMPARTNERSHIP")
+}
+
+fn ends_firm_block(upper: &str) -> bool {
+    upper.contains("44AD")
+        || upper.contains("44ADA")
+        || upper.contains("OTHER SOURCES")
+        || upper.contains("CAPITAL GAIN")
+        || upper.contains("GROSS TOTAL INCOME")
+        || upper.contains("PROFIT AS PER PROFIT AND LOSS")
+        || is_firm_block_start(upper)
+        || opens_balance_sheet(upper)
+}
+
+// Explicit labels a sheet may print outside a firm block
+const PARTNER_INTEREST_LABELS: &[&str] = &[
+    "INTEREST ON PARTNER'S CAPITAL",
+    "INTEREST ON PARTNERS CAPITAL",
+    "INTEREST ON PARTNER CAPITAL",
+    "INTEREST ON CAPITAL FROM FIRM",
+    "INTEREST ON CAPITAL (FROM FIRM)",
+    "INTEREST FROM FIRM",
+];
+const PARTNER_REMUNERATION_LABELS: &[&str] = &[
+    "PARTNER'S REMUNERATION",
+    "PARTNERS REMUNERATION",
+    "PARTNER REMUNERATION",
+    "REMUNERATION FROM FIRM",
+    "REMUNERATION FROM PARTNERSHIP",
+    "SALARY TO PARTNER",
+    "SALARY FROM FIRM",
+];
+
+fn partner_income(lines: &[Line]) -> PartnerIncome {
+    let mut in_balance_sheet = false;
+    let mut in_firm_block = false;
+    let mut block_interest = 0i64;
+    let mut block_remuneration = 0i64;
+    let mut labelled_interest = 0i64;
+    let mut labelled_remuneration = 0i64;
+
+    for line in lines {
+        let upper = line.upper();
+        if opens_balance_sheet(&upper) {
+            in_balance_sheet = true;
+            in_firm_block = false;
+            continue;
+        }
+        if in_balance_sheet {
+            if closes_balance_sheet(&upper) {
+                in_balance_sheet = false;
+            } else {
+                continue;
+            }
+        }
+        if is_capital_balance_row(&upper) {
+            continue;
+        }
+
+        if is_firm_block_start(&upper) {
+            in_firm_block = true;
+            continue;
+        }
+        if in_firm_block && ends_firm_block(&upper) {
+            in_firm_block = false;
+        }
+
+        let first = line.segments.first().map(|s| s.trim().to_ascii_uppercase()).unwrap_or_default();
+        if in_firm_block {
+            let amount = line_amount(line).unwrap_or(0).max(0);
+            if first.contains("REMUNERATION") || first.starts_with("SALARY") {
+                block_remuneration += amount;
+            } else if first == "INTEREST" || first.starts_with("INTEREST ON CAPITAL") || first.starts_with("INTEREST ON PARTNER") {
+                block_interest += amount;
+            }
+            continue;
+        }
+
+        let squashed = upper.replace(['\'', ' '], "");
+        let matches = |labels: &[&str]| labels.iter().any(|l| squashed.contains(&l.replace(['\'', ' '], "")));
+        if matches(PARTNER_INTEREST_LABELS) {
+            labelled_interest += line_amount(line).unwrap_or(0).max(0);
+        } else if matches(PARTNER_REMUNERATION_LABELS) {
+            labelled_remuneration += line_amount(line).unwrap_or(0).max(0);
+        }
+    }
+
+    // Firm-block rows are the itemised source; standalone labels only fill a field the blocks left empty
+    PartnerIncome {
+        interest_on_capital: if block_interest > 0 { block_interest } else { labelled_interest },
+        remuneration: if block_remuneration > 0 { block_remuneration } else { labelled_remuneration },
+    }
 }
 
 fn other_sources_breakdown(lines: &[Line], computation: &coi_domain::Computation) -> OtherSourcesBreakdown {
@@ -2996,6 +3135,78 @@ mod tests {
             credits: TaxCredits::default(),
             raw: RawContent { page_count: 0, lines: Vec::new(), table: Table { columns: Vec::new(), rows: Vec::new() } },
         }
+    }
+
+    #[test]
+    fn partner_income_from_firm_block_in_computation() {
+        let test_lines = lines(&[
+            ("COMPUTATION OF TOTAL INCOME", ""),
+            ("PROFITS AND GAINS FROM BUSINESS OR PROFESSION", "11,81,453"),
+            ("INCOME FROM FIRM : RADHA KRISHNA STONE CRUSHER", ""),
+            ("REMUNERATION", "7,20,000"),
+            ("INTEREST", "3,00,000"),
+            ("PROFIT", "2,28,278"),
+            ("LESS: PROFIT EXEMPT U/S10(2A)", "-2,28,278"),
+            ("PROFIT DEEMED U/S 44AD @ 8% OF RS.20,18,152", "1,61,453"),
+            ("INCOME FROM OTHER SOURCES", "8,120"),
+            ("INTEREST FROM SAVING BANK", "8,120"),
+        ]);
+        let partner = super::partner_income(&test_lines);
+        assert_eq!(partner, super::PartnerIncome { interest_on_capital: 300_000, remuneration: 720_000 });
+    }
+
+    #[test]
+    fn partner_income_with_wrapped_firm_name() {
+        let test_lines = lines(&[
+            ("Income from Business or Profession (Chapter IV D)", "3,60,000"),
+            ("From Firm PARK CITY", ""),
+            ("INFRASTRUCTURES,PAN:AAQFP5121", ""),
+            ("P (40.00% Share )", ""),
+            ("Remuneration", "3,60,000"),
+            ("Interest", "0"),
+            ("Profit as per Profit and Loss a/c", "0"),
+            ("Income from Other Sources (Chapter IV F)", "16,495"),
+        ]);
+        let partner = super::partner_income(&test_lines);
+        assert_eq!(partner, super::PartnerIncome { interest_on_capital: 0, remuneration: 360_000 });
+    }
+
+    #[test]
+    fn partner_capital_in_balance_sheet_only_is_ignored() {
+        let test_lines = lines(&[
+            ("COMPUTATION OF TOTAL INCOME", ""),
+            ("PROFIT U/S 44AD", "4,89,640"),
+            ("Balance Sheet", ""),
+            ("Partners/ Members own capital", "94870"),
+            ("Partner/Member", "707865"),
+            ("Interest on Partner's Capital", "12,000"),
+            ("Capital Bal", "1,79,925"),
+        ]);
+        assert_eq!(super::partner_income(&test_lines), super::PartnerIncome::default());
+    }
+
+    #[test]
+    fn individual_without_partner_items_gives_zero() {
+        let test_lines = lines(&[
+            ("COMPUTATION OF TOTAL INCOME", ""),
+            ("SALARIES", "6,20,000"),
+            ("INCOME FROM OTHER SOURCES", "5,000"),
+            ("INTEREST FROM SAVING BANK AC", "5,000"),
+            ("INTEREST", "200"),
+        ]);
+        assert_eq!(super::partner_income(&test_lines), super::PartnerIncome::default());
+    }
+
+    #[test]
+    fn standalone_partner_labels_outside_balance_sheet() {
+        let test_lines = lines(&[
+            ("COMPUTATION OF TOTAL INCOME", ""),
+            ("Interest on Partner's Capital u/s 28(v)", "45,000"),
+            ("Remuneration from Firm", "2,40,000"),
+            ("Financial Particulars of Business", ""),
+            ("Partners/ Members own capital", "11,49,261"),
+        ]);
+        assert_eq!(super::partner_income(&test_lines), super::PartnerIncome { interest_on_capital: 45_000, remuneration: 240_000 });
     }
 
     #[test]

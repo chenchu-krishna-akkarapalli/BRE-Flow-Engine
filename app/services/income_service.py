@@ -141,6 +141,10 @@ class IncomeService:
 
             speculation = float(summary.get("speculation_income") or 0.0)
 
+            # Partner income is added back to other sources; read from income sections only
+            partner_interest = float(summary.get("interest_on_partners_capital") or 0.0)
+            partner_remun = float(summary.get("partner_remuneration") or 0.0)
+
         # Apply any manual overrides
         if manual_overrides:
             if "total_income" in manual_overrides:

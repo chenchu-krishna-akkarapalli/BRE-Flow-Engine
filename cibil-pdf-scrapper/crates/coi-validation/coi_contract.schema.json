@@ -183,6 +183,12 @@
         "fno_income": {
           "$ref": "#/$defs/integer_or_null"
         },
+        "interest_on_partners_capital": {
+          "$ref": "#/$defs/integer_or_null"
+        },
+        "partner_remuneration": {
+          "$ref": "#/$defs/integer_or_null"
+        },
         "total_salaries_gross": {
           "$ref": "#/$defs/integer_or_null"
         },

@@ -39,6 +39,8 @@
       "total_income_rounded": 457541,
       "speculation_income": 0,
       "fno_income": 0,
+      "interest_on_partners_capital": 0,
+      "partner_remuneration": 0,
       "total_salaries_gross": 205932,
       "total_other_sources": 326609,
       "total_deductions_chapter_6a": 0,

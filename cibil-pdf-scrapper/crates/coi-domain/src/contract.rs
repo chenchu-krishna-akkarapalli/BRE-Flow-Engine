@@ -477,6 +477,11 @@ pub struct CreditEngineSummary {
     pub speculation_income: i64,
     #[serde(default)]
     pub fno_income: i64,
+    // Partner income from a firm block in the income computation; balance-sheet capital never counts
+    #[serde(default)]
+    pub interest_on_partners_capital: i64,
+    #[serde(default)]
+    pub partner_remuneration: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_salaries_gross: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
