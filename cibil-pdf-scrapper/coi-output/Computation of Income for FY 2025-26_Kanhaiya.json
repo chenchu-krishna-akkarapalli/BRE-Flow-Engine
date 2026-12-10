@@ -40,6 +40,8 @@
       "business_turnover": 254530,
       "deemed_profit_44ad": 20362,
       "deemed_profit_44ad_8pct": 20362,
+      "speculation_income": 0,
+      "fno_income": 0,
       "total_salaries_gross": 352866,
       "total_other_sources": 452315,
       "total_deductions_chapter_6a": 0,
@@ -249,6 +251,8 @@
       "deductions": [],
       "net_business_income": null
     },
+    "speculation_business": null,
+    "fno_business": null,
     "other_sources_breakdown": {
       "savings_bank_interest": 215,
       "fdr_interest": null,

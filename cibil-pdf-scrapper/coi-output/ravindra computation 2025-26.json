@@ -39,6 +39,8 @@
       "deemed_profit_44ad": 151653,
       "deemed_profit_44ad_8pct": 151653,
       "declared_profit_44ad": 691567,
+      "speculation_income": 0,
+      "fno_income": 0,
       "total_other_sources": 118,
       "total_deductions_chapter_6a": 0,
       "total_tax_computed": 19584,
@@ -304,6 +306,8 @@
       "deductions": [],
       "net_business_income": 691567
     },
+    "speculation_business": null,
+    "fno_business": null,
     "other_sources_breakdown": {
       "savings_bank_interest": 118,
       "fdr_interest": null,

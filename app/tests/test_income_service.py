@@ -165,3 +165,42 @@ def test_extract_from_documents_mapping():
     assert extracted.total_other_interest_income == 50000.0
     assert extracted.income_from_capital_gain == 25000.0
     assert extracted.partner_remuneration == 10000.0
+    assert extracted.income_from_speculation == 0.0
+
+
+def test_speculation_profit_is_deducted():
+    """Shashank Rai AY 2025-26: intraday profit 937 joins the passive deductions."""
+    breakdown = income_service.compute_yearly_income(
+        YearlyIncomeInput(
+            total_income=640309,
+            total_tax_interest_and_fee_payable=1072,
+            total_other_interest_income=58321,
+            income_from_capital_gain=5484,
+            income_from_speculation=937,
+        )
+    )
+    assert breakdown.income_from_speculation == 937.0
+    assert breakdown.total_passive_deductions == 58321 + 5484 + 937
+    assert breakdown.final_yearly_income == round(640309 - 1072 - (58321 + 5484 + 937), 2)
+
+
+def test_speculation_loss_is_not_deducted():
+    """A speculation loss (-94) counts as 0, so it never raises assessed income."""
+    breakdown = income_service.compute_yearly_income(
+        YearlyIncomeInput(
+            total_income=500000,
+            total_tax_interest_and_fee_payable=10000,
+            income_from_capital_gain=13401,
+            income_from_speculation=-94,
+        )
+    )
+    assert breakdown.income_from_speculation == 0.0
+    assert breakdown.total_passive_deductions == 13401.0
+    assert breakdown.final_yearly_income == 500000 - 10000 - 13401
+
+
+def test_extract_speculation_from_coi_summary():
+    extracted = income_service.extract_from_documents(
+        coi_payload={"summary": {"speculation_income": 937, "fno_income": -19846}}
+    )
+    assert extracted.income_from_speculation == 937.0

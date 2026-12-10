@@ -655,6 +655,7 @@ export const INITIAL_YEARLY_INCOME: YearlyIncomeInput = {
   interest_on_partners_capital: 0,
   partner_remuneration: 0,
   income_from_capital_gain: 0,
+  income_from_speculation: 0,
 };
 
 export function computeYearlyIncomeBreakdown(d: YearlyIncomeInput): YearlyIncomeBreakdown {
@@ -666,7 +667,9 @@ export function computeYearlyIncomeBreakdown(d: YearlyIncomeInput): YearlyIncome
   const partner_remun = Number(d.partner_remuneration) || 0;
   const income_from_other_sources = Math.round(Math.max(0, other_interest - (partner_interest + partner_remun)) * 100) / 100;
   const capital_gain = Number(d.income_from_capital_gain) || 0;
-  const total_passive_deductions = Math.round((income_from_other_sources + capital_gain) * 100) / 100;
+  // A speculation loss is not deducted, only a profit
+  const speculation = Math.round(Math.max(0, Number(d.income_from_speculation) || 0) * 100) / 100;
+  const total_passive_deductions = Math.round((income_from_other_sources + capital_gain + speculation) * 100) / 100;
   const final_yearly_income = Math.round((income_from_calc - total_passive_deductions) * 100) / 100;
 
   return {
@@ -678,6 +681,7 @@ export function computeYearlyIncomeBreakdown(d: YearlyIncomeInput): YearlyIncome
     partner_remuneration: partner_remun,
     income_from_other_sources,
     income_from_capital_gain: capital_gain,
+    income_from_speculation: speculation,
     total_passive_deductions,
     final_yearly_income,
   };

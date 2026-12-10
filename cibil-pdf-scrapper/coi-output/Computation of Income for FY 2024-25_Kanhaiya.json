@@ -37,6 +37,8 @@
       "gross_total_income": 457541,
       "total_income": 457541,
       "total_income_rounded": 457541,
+      "speculation_income": 0,
+      "fno_income": 0,
       "total_salaries_gross": 205932,
       "total_other_sources": 326609,
       "total_deductions_chapter_6a": 0,
@@ -203,6 +205,8 @@
       "deductions": [],
       "net_business_income": null
     },
+    "speculation_business": null,
+    "fno_business": null,
     "other_sources_breakdown": {
       "savings_bank_interest": 89,
       "fdr_interest": null,

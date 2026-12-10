@@ -36,6 +36,8 @@
       "total_income_rounded": 578910,
       "taxable_business_profit": -13220,
       "declared_profit_44ad": -13220,
+      "speculation_income": 0,
+      "fno_income": 0,
       "total_salaries_gross": 651000,
       "taxable_salary": 576000,
       "total_other_sources": 2910,
@@ -307,6 +309,8 @@
       "deductions": [],
       "net_business_income": 578910
     },
+    "speculation_business": null,
+    "fno_business": null,
     "other_sources_breakdown": {
       "savings_bank_interest": 2910,
       "fdr_interest": null,

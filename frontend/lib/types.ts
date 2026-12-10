@@ -214,6 +214,7 @@ export interface YearlyIncomeInput {
   interest_on_partners_capital: number;
   partner_remuneration: number;
   income_from_capital_gain: number;
+  income_from_speculation: number;
 }
 
 export interface YearlyIncomeBreakdown {
@@ -225,6 +226,7 @@ export interface YearlyIncomeBreakdown {
   partner_remuneration: number;
   income_from_other_sources: number;
   income_from_capital_gain: number;
+  income_from_speculation: number;
   total_passive_deductions: number;
   final_yearly_income: number;
 }

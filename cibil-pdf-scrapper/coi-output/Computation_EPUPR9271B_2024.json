@@ -41,6 +41,8 @@
       "deemed_profit_44ad": 107111,
       "deemed_profit_44ad_8pct": 107111,
       "declared_profit_44ad": 323176,
+      "speculation_income": -94,
+      "fno_income": -19846,
       "total_other_sources": 38327,
       "total_capital_gains": 13401,
       "total_deductions_chapter_6a": 765,
@@ -312,6 +314,18 @@
       "additions": [],
       "deductions": [],
       "net_business_income": 323176
+    },
+    "speculation_business": {
+      "heading": "INTRADAY (SPECULATION BUSINESS)",
+      "profit_as_per_pnl": -94,
+      "loss_carried_forward": 94,
+      "brought_forward_loss_set_off": null
+    },
+    "fno_business": {
+      "heading": "F&O",
+      "profit_as_per_pnl": -19846,
+      "loss_carried_forward": null,
+      "brought_forward_loss_set_off": null
     },
     "other_sources_breakdown": {
       "savings_bank_interest": 765,

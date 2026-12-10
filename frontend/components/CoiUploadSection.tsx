@@ -132,6 +132,8 @@ function CoiYearCard({
         summary.total_capital_gains ??
         ((Number(capitalGainsSection.short_term_capital_gain?.total) || 0) + (Number(capitalGainsSection.long_term_capital_gain?.total) || 0));
 
+      const speculationVal = Number(summary.speculation_income ?? 0) || 0;
+
       const partnerInterestVal = Number(
         otherSourcesSection.interest_on_partners_capital ??
         otherSourcesSection.details?.interest_on_partners_capital ??
@@ -152,6 +154,7 @@ function CoiYearCard({
         updatePhase1("current", {
           total_other_interest_income: Number(otherSourcesTotal) || 0,
           income_from_capital_gain: Number(capitalGainsTotal) || 0,
+          income_from_speculation: speculationVal,
           interest_on_partners_capital: partnerInterestVal,
           partner_remuneration: partnerRemunVal,
         });
@@ -159,6 +162,7 @@ function CoiYearCard({
         updatePhase1("previous", {
           total_other_interest_income: Number(otherSourcesTotal) || 0,
           income_from_capital_gain: Number(capitalGainsTotal) || 0,
+          income_from_speculation: speculationVal,
           interest_on_partners_capital: partnerInterestVal,
           partner_remuneration: partnerRemunVal,
         });
@@ -183,6 +187,7 @@ function CoiYearCard({
       updatePhase1("current", {
         total_other_interest_income: 0,
         income_from_capital_gain: 0,
+        income_from_speculation: 0,
         interest_on_partners_capital: 0,
         partner_remuneration: 0,
       });
@@ -190,6 +195,7 @@ function CoiYearCard({
       updatePhase1("previous", {
         total_other_interest_income: 0,
         income_from_capital_gain: 0,
+        income_from_speculation: 0,
         interest_on_partners_capital: 0,
         partner_remuneration: 0,
       });

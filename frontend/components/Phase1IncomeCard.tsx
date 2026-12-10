@@ -435,11 +435,25 @@ export function Phase1IncomeCard() {
             </div>
           </div>
 
-          {/* Step 4: Total Passive Deductions */}
+          {/* Step 4: Speculation Income (loss counted as 0) */}
+          <div className="grid grid-cols-12 items-center p-3">
+            <div className="col-span-6">
+              <div className="font-medium text-ink">4. Speculation Income (COI)</div>
+              <div className="text-[0.6875rem] text-ink-subtle">Intraday profit excluded; a loss is taken as 0</div>
+            </div>
+            <div className="col-span-3 text-right font-mono font-medium text-ink">
+              {formatCurrency(cyBreakdown.income_from_speculation ?? 0)}
+            </div>
+            <div className="col-span-3 text-right font-mono font-medium text-ink">
+              {formatCurrency(pyBreakdown.income_from_speculation ?? 0)}
+            </div>
+          </div>
+
+          {/* Total Passive Deductions */}
           <div className="grid grid-cols-12 items-center p-3 bg-slate-50/20">
             <div className="col-span-6">
               <div className="font-medium text-danger">Less: Total Passive Deductions</div>
-              <div className="text-[0.6875rem] text-ink-subtle">Other Sources + Capital Gains</div>
+              <div className="text-[0.6875rem] text-ink-subtle">Other Sources + Capital Gains + Speculation</div>
             </div>
             <div className="col-span-3 text-right font-mono font-medium text-danger">
               - {formatCurrency(cyBreakdown.total_passive_deductions)}
@@ -452,7 +466,7 @@ export function Phase1IncomeCard() {
           {/* Final Yearly Income */}
           <div className="grid grid-cols-12 items-center p-3 bg-brand-100/40 font-bold">
             <div className="col-span-6">
-              <div className="text-ink">4. Net Operational Annual Income</div>
+              <div className="text-ink">5. Net Operational Annual Income</div>
               <div className="text-[0.6875rem] text-ink-subtle">income_from_calc − Passive Deductions</div>
             </div>
             <div className="col-span-3 text-right font-mono text-sm text-brand-900">
@@ -579,6 +593,21 @@ export function Phase1IncomeCard() {
                     className="w-full rounded-lg border border-line bg-white px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-brand-500"
                   />
                 </div>
+
+                <div className="flex flex-col gap-2">
+                  <label className="text-[0.6875rem] font-medium text-ink-subtle">
+                    Speculation Income (COI) (₹)
+                  </label>
+                  <input
+                    type="number"
+                    value={currentYearDocData.income_from_speculation || ""}
+                    onChange={(e) =>
+                      handleInputChange("current", "income_from_speculation", e.target.value)
+                    }
+                    placeholder="0"
+                    className="w-full rounded-lg border border-line bg-white px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-brand-500"
+                  />
+                </div>
               </div>
 
               {/* Previous Year Fields */}
@@ -670,6 +699,21 @@ export function Phase1IncomeCard() {
                     value={prevYearDocData.income_from_capital_gain || ""}
                     onChange={(e) =>
                       handleInputChange("previous", "income_from_capital_gain", e.target.value)
+                    }
+                    placeholder="0"
+                    className="w-full rounded-lg border border-line bg-white px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-brand-500"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <label className="text-[0.6875rem] font-medium text-ink-subtle">
+                    Speculation Income (COI) (₹)
+                  </label>
+                  <input
+                    type="number"
+                    value={prevYearDocData.income_from_speculation || ""}
+                    onChange={(e) =>
+                      handleInputChange("previous", "income_from_speculation", e.target.value)
                     }
                     placeholder="0"
                     className="w-full rounded-lg border border-line bg-white px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-brand-500"

@@ -376,6 +376,15 @@ pub struct BusinessIncomeAdjustments {
     pub net_business_income: Option<i64>,
 }
 
+// Speculation (intraday) or F&O sub-block printed inside the business head
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BusinessSegmentIncome {
+    pub heading: Option<String>,
+    pub profit_as_per_pnl: Option<i64>,
+    pub loss_carried_forward: Option<i64>,
+    pub brought_forward_loss_set_off: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OtherSourcesBreakdown {
     pub savings_bank_interest: Option<i64>,
@@ -463,6 +472,11 @@ pub struct CreditEngineSummary {
     pub deemed_profit_44ad_8pct: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub declared_profit_44ad: Option<i64>,
+    // Always emitted: 0 when the sheet has no speculation / F&O block
+    #[serde(default)]
+    pub speculation_income: i64,
+    #[serde(default)]
+    pub fno_income: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_salaries_gross: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -505,6 +519,8 @@ pub struct CoiDocument {
     pub tax_computation: TaxComputationContract,
     pub financial_particulars: FinancialParticulars,
     pub business_income_adjustments: BusinessIncomeAdjustments,
+    pub speculation_business: Option<BusinessSegmentIncome>,
+    pub fno_business: Option<BusinessSegmentIncome>,
     pub other_sources_breakdown: OtherSourcesBreakdown,
     pub tax_computation_extended: TaxComputationExtended,
     pub ca_verification: CaVerification,

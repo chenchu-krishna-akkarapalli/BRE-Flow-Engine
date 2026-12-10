@@ -14,7 +14,8 @@ pub use computation::{
 };
 pub use contract::{
     AdjustmentItem, AnnexureDetails, AnnexureIncomeItem, AssesseeInfo, BankDetails,
-    BusinessIncomeAdjustments, BusinessIncomeDetails, BusinessIncomeSection, CapitalGainSection,
+    BusinessIncomeAdjustments, BusinessIncomeDetails, BusinessIncomeSection, BusinessSegmentIncome,
+    CapitalGainSection,
     CaVerification, CoiDocument, ComputationOfTaxOnTotalIncome, ComputationOfTotalIncome,
     ConfidenceBreakdown, CreditEngineSummary, DeductionsSection, FinancialParticulars, GstTurnoverDetail,
     HealthAndEducationCess, IncomeDeclaredBusinessTurnover, LongTermCapitalGainDetails, Meta,

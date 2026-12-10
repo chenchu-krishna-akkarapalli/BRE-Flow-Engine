@@ -35,6 +35,8 @@
     },
     "summary": {
       "assessee_name": "Ravindra Kumar",
+      "speculation_income": 0,
+      "fno_income": 0,
       "total_deductions_chapter_6a": 0
     },
     "assessee_info": {
@@ -191,6 +193,8 @@
       "deductions": [],
       "net_business_income": null
     },
+    "speculation_business": null,
+    "fno_business": null,
     "other_sources_breakdown": {
       "savings_bank_interest": null,
       "fdr_interest": null,

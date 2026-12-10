@@ -34,6 +34,10 @@ class YearlyIncomeInput(BaseModel):
         default=0.0,
         description="Total capital gains income from COI to be deducted",
     )
+    income_from_speculation: float = Field(
+        default=0.0,
+        description="Speculation (intraday) business result from COI; a loss is not deducted",
+    )
 
     model_config = ConfigDict(extra="ignore")
 
@@ -53,10 +57,12 @@ class YearlyIncomeBreakdown(BaseModel):
     income_from_other_sources: float
 
     income_from_capital_gain: float
-    # total_deductions = income_from_other_sources + income_from_capital_gain
+    # income_from_speculation = max(0, speculation result): only a profit is deducted
+    income_from_speculation: float = 0.0
+    # total_deductions = income_from_other_sources + income_from_capital_gain + income_from_speculation
     total_passive_deductions: float
 
-    # final_yearly_income = income_from_calc - (income_from_other_sources + income_from_capital_gain)
+    # final_yearly_income = income_from_calc - total_passive_deductions
     final_yearly_income: float
 
     model_config = ConfigDict(extra="ignore")

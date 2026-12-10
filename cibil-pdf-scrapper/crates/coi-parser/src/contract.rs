@@ -1,8 +1,8 @@
 use coi_core::{Result, TextRun};
 use coi_domain::{
     AdjustmentItem, AnnexureDetails, AnnexureIncomeItem, AssesseeInfo, BankDetails,
-    BusinessIncomeAdjustments, BusinessIncomeDetails, BusinessIncomeSection, CapitalGainSection,
-    CaVerification, CoiDocument, ComputationOfTaxOnTotalIncome, ComputationOfTotalIncome,
+    BusinessIncomeAdjustments, BusinessIncomeDetails, BusinessIncomeSection, BusinessSegmentIncome,
+    CapitalGainSection, CaVerification, CoiDocument, ComputationOfTaxOnTotalIncome, ComputationOfTotalIncome,
     CreditEngineSummary, DeductionsSection, FinancialParticulars, GstTurnoverDetail,
     HealthAndEducationCess, IncomeDeclaredBusinessTurnover, LongTermCapitalGainDetails,
     NormalIncomeTaxCalculation, OtherSourcesBreakdown, OtherSourcesDetails, OtherSourcesSection,
@@ -36,6 +36,7 @@ pub fn parse_document(
     let tax_computation = tax_computation(lines, &computation);
     let financial_particulars = financial_particulars(lines);
     let business_income_adjustments = business_income_adjustments(lines, &computation);
+    let (speculation_business, fno_business) = business_segments(main_lines);
     let other_sources_breakdown = other_sources_breakdown(main_lines, &computation);
     let tax_computation_extended = tax_computation_extended(lines, &computation);
     let ca_verification = ca_verification(lines);
@@ -43,7 +44,7 @@ pub fn parse_document(
 
     let income_declared_business_turnover = computation_of_total_income.income_declared_business_turnover.clone();
 
-    let summary = Some(build_credit_summary(
+    let mut summary = build_credit_summary(
         &assessee_info,
         &bank_details,
         &computation_of_total_income,
@@ -51,7 +52,10 @@ pub fn parse_document(
         &tax_computation,
         &other_sources_breakdown,
         &tax_computation_extended,
-    ));
+    );
+    summary.speculation_income = speculation_business.as_ref().and_then(|s| s.profit_as_per_pnl).unwrap_or(0);
+    summary.fno_income = fno_business.as_ref().and_then(|s| s.profit_as_per_pnl).unwrap_or(0);
+    let summary = Some(summary);
 
     Ok(CoiDocument {
         meta: Default::default(),
@@ -64,6 +68,8 @@ pub fn parse_document(
         tax_computation,
         financial_particulars,
         business_income_adjustments,
+        speculation_business,
+        fno_business,
         other_sources_breakdown,
         tax_computation_extended,
         ca_verification,
@@ -242,6 +248,8 @@ fn build_credit_summary(
         deemed_profit_44ad_6pct,
         deemed_profit_44ad_8pct,
         declared_profit_44ad,
+        speculation_income: 0,
+        fno_income: 0,
         total_salaries_gross,
         taxable_salary,
         total_other_sources,
@@ -391,6 +399,99 @@ fn business_income_adjustments(lines: &[Line], computation: &coi_domain::Computa
         deductions,
         net_business_income,
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Segment {
+    Speculation,
+    Fno,
+}
+
+fn segment_header(line: &Line) -> Option<Segment> {
+    let upper = line.upper();
+    if upper.contains("LOSS") || line_amount(line).is_some() {
+        return None;
+    }
+    let squashed = upper.replace(' ', "");
+    let fno = squashed.starts_with("F&O")
+        || squashed.starts_with("F/O")
+        || squashed.contains("FUTURES&OPTIONS")
+        || squashed.contains("FUTURESANDOPTIONS")
+        || squashed.contains("FUTURE&OPTION")
+        || squashed.contains("FUTUREANDOPTION");
+    if fno {
+        return Some(Segment::Fno);
+    }
+    let non_spec = squashed.contains("NON-SPECULAT") || squashed.contains("NONSPECULAT");
+    if !non_spec && (squashed.contains("SPECULATIONBUSINESS") || squashed.contains("SPECULATIVEBUSINESS") || squashed.starts_with("INTRADAY")) {
+        return Some(Segment::Speculation);
+    }
+    None
+}
+
+// Amount printed at the end of a loss line; a single-segment line still carries "A.Y. 2024-25" before it
+fn trailing_amount(line: &Line) -> Option<i64> {
+    if line.segments.len() > 1 {
+        return line.segments.last().and_then(|s| parse_rupees(s));
+    }
+    let re = Regex::new(r"(\(?-?[\d,]+\)?)\s*(?:/-)?\s*$").ok()?;
+    re.captures(&line.text()).and_then(|c| parse_rupees(&c[1]))
+}
+
+fn business_segments(lines: &[Line]) -> (Option<BusinessSegmentIncome>, Option<BusinessSegmentIncome>) {
+    let mut speculation: Option<BusinessSegmentIncome> = None;
+    let mut fno: Option<BusinessSegmentIncome> = None;
+
+    for (idx, line) in lines.iter().enumerate() {
+        let Some(kind) = segment_header(line) else { continue };
+        let slot = match kind {
+            Segment::Speculation => &mut speculation,
+            Segment::Fno => &mut fno,
+        };
+        if slot.is_some() {
+            continue;
+        }
+        let profit = lines.iter().skip(idx + 1).take(4).take_while(|next| {
+            let u = next.upper();
+            segment_header(next).is_none() && !u.contains("44AD") && !u.contains("CAPITAL GAIN") && !u.contains("OTHER SOURCES")
+        }).find_map(|next| {
+            let u = next.upper();
+            let labelled = u.contains("PROFIT") || u.contains("LOSS") || u.contains("INCOME");
+            (labelled && !u.contains("C/F")).then(|| line_amount(next)).flatten()
+        });
+        *slot = Some(BusinessSegmentIncome {
+            heading: Some(line.text().trim().to_string()),
+            profit_as_per_pnl: profit,
+            loss_carried_forward: None,
+            brought_forward_loss_set_off: None,
+        });
+    }
+
+    let prefix = r"(?i)(?P<kind>NON[- ]?SPECULAT\w*|SPECULAT\w*|F\s*&\s*O|F/O|FUTURES?\s*(?:&|AND)\s*OPTIONS?)\s+(?:BUSINESS\s+)?LOSS(?:ES)?\s+";
+    let cf_re = Regex::new(&format!(r"{prefix}(?:C/F|CARRIED\s+FORWARD)")).expect("literal regex");
+    let bf_re = Regex::new(&format!(r"{prefix}(?:FOR\s+THE\s+A\.?\s*Y|B/F|BROUGHT\s+FORWARD)")).expect("literal regex");
+
+    for line in lines {
+        let text = line.text();
+        let (caps, carried) = match (cf_re.captures(&text), bf_re.captures(&text)) {
+            (Some(c), _) => (c, true),
+            (None, Some(b)) => (b, false),
+            _ => continue,
+        };
+        let kind = caps["kind"].to_ascii_uppercase();
+        if kind.starts_with("NON") {
+            continue;
+        }
+        let Some(amount) = trailing_amount(line).map(i64::abs) else { continue };
+        let slot = if kind.starts_with("SPECULAT") { &mut speculation } else { &mut fno };
+        let segment = slot.get_or_insert_with(Default::default);
+        let field = if carried { &mut segment.loss_carried_forward } else { &mut segment.brought_forward_loss_set_off };
+        if field.is_none() {
+            *field = Some(amount);
+        }
+    }
+
+    (speculation, fno)
 }
 
 fn other_sources_breakdown(lines: &[Line], computation: &coi_domain::Computation) -> OtherSourcesBreakdown {
@@ -2895,6 +2996,51 @@ mod tests {
             credits: TaxCredits::default(),
             raw: RawContent { page_count: 0, lines: Vec::new(), table: Table { columns: Vec::new(), rows: Vec::new() } },
         }
+    }
+
+    #[test]
+    fn extracts_intraday_speculation_profit_and_bf_set_off() {
+        let test_lines = lines(&[
+            ("PROFITS AND GAINS FROM BUSINESS OR PROFESSION", "5,76,598"),
+            ("INTRADAY (SPECULATION BUSINESS)", ""),
+            ("PROFIT BEFORE TAX AS PER PROFIT AND LOSS ACCOUNT", "937"),
+            ("PROFIT DEEMED U/S 44AD @ 6% OF RS. 25,75,665", "1,54,540"),
+            ("PROFIT DECLARED U/S 44AD @ 22.35% OF RS. 25,75,665", "5,75,661"),
+            ("CAPITAL GAINS", "5,484"),
+            ("BROUGHT FORWARD LOSSES SET-OFF", ""),
+            ("SPECULATION BUSINESS LOSSES FOR THE A.Y. 2024-25", "-94"),
+            ("Profit & Loss Account (Speculative Activity)", ""),
+            ("INTRADAY", "997.00"),
+            ("Speculation Business", "94"),
+        ]);
+        let (spec, fno) = super::business_segments(&test_lines);
+        let spec = spec.expect("speculation block");
+        assert_eq!(spec.heading.as_deref(), Some("INTRADAY (SPECULATION BUSINESS)"));
+        assert_eq!(spec.profit_as_per_pnl, Some(937));
+        assert_eq!(spec.brought_forward_loss_set_off, Some(94));
+        assert_eq!(spec.loss_carried_forward, None);
+        assert!(fno.is_none(), "no F&O block on this sheet");
+    }
+
+    #[test]
+    fn extracts_fno_and_speculation_losses_separately() {
+        let test_lines = lines(&[
+            ("PROFITS AND GAINS FROM BUSINESS OR PROFESSION", "3,23,176"),
+            ("F&O", ""),
+            ("PROFIT BEFORE TAX AS PER PROFIT AND LOSS ACCOUNT", "-19,846"),
+            ("INTRADAY (SPECULATION BUSINESS)", ""),
+            ("PROFIT BEFORE TAX AS PER PROFIT AND LOSS ACCOUNT", "-94"),
+            ("PROFIT DEEMED U/S 44AD @ 8% OF RS. 13,38,884", "1,07,111"),
+            ("SPECULATION BUSINESS LOSS C/F Rs. 94", ""),
+            ("CAPITAL GAINS", "13,401"),
+        ]);
+        let (spec, fno) = super::business_segments(&test_lines);
+        let fno = fno.expect("F&O block");
+        let spec = spec.expect("speculation block");
+        assert_eq!(fno.heading.as_deref(), Some("F&O"));
+        assert_eq!(fno.profit_as_per_pnl, Some(-19_846));
+        assert_eq!(spec.profit_as_per_pnl, Some(-94));
+        assert_eq!(spec.loss_carried_forward, Some(94));
     }
 
     #[test]

@@ -22,8 +22,9 @@ class IncomeService:
         1. income_from_calc = total_income - total_tax_interest_and_fee_payable
         2. income_from_other_sources = total_other_interest_income - (interest_on_partners_capital + partner_remuneration)
            (clamped to >= 0 so deductions do not invert other sources)
-        3. total_passive_deductions = income_from_other_sources + income_from_capital_gain
-        4. final_yearly_income = income_from_calc - total_passive_deductions
+        3. income_from_speculation = max(0, speculation result) — a loss is not deducted
+        4. total_passive_deductions = income_from_other_sources + income_from_capital_gain + income_from_speculation
+        5. final_yearly_income = income_from_calc - total_passive_deductions
         """
         total_income = float(data.total_income or 0.0)
         total_tax = float(data.total_tax_interest_and_fee_payable or 0.0)
@@ -39,7 +40,8 @@ class IncomeService:
         )
 
         capital_gain = float(data.income_from_capital_gain or 0.0)
-        total_passive_deductions = round(income_from_other_sources + capital_gain, 2)
+        speculation = round(max(0.0, float(data.income_from_speculation or 0.0)), 2)
+        total_passive_deductions = round(income_from_other_sources + capital_gain + speculation, 2)
 
         final_yearly_income = round(income_from_calc - total_passive_deductions, 2)
 
@@ -52,6 +54,7 @@ class IncomeService:
             partner_remuneration=partner_remun,
             income_from_other_sources=income_from_other_sources,
             income_from_capital_gain=capital_gain,
+            income_from_speculation=speculation,
             total_passive_deductions=total_passive_deductions,
             final_yearly_income=final_yearly_income,
         )
@@ -88,6 +91,7 @@ class IncomeService:
         partner_interest = 0.0
         partner_remun = 0.0
         capital_gain = 0.0
+        speculation = 0.0
 
         # Extract from ITR payload
         if itr_payload:
@@ -135,6 +139,8 @@ class IncomeService:
 
             capital_gain = float(cap_gain_val or 0.0)
 
+            speculation = float(summary.get("speculation_income") or 0.0)
+
         # Apply any manual overrides
         if manual_overrides:
             if "total_income" in manual_overrides:
@@ -159,6 +165,10 @@ class IncomeService:
                 capital_gain = float(
                     manual_overrides["income_from_capital_gain"] or 0.0
                 )
+            if "income_from_speculation" in manual_overrides:
+                speculation = float(
+                    manual_overrides["income_from_speculation"] or 0.0
+                )
 
         return YearlyIncomeInput(
             total_income=total_income,
@@ -167,6 +177,7 @@ class IncomeService:
             interest_on_partners_capital=partner_interest,
             partner_remuneration=partner_remun,
             income_from_capital_gain=capital_gain,
+            income_from_speculation=speculation,
         )
 
 

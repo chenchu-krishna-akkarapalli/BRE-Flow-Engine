@@ -108,6 +108,12 @@
     "business_income_adjustments": {
       "$ref": "#/$defs/business_income_adjustments"
     },
+    "speculation_business": {
+      "$ref": "#/$defs/business_segment"
+    },
+    "fno_business": {
+      "$ref": "#/$defs/business_segment"
+    },
     "other_sources_breakdown": {
       "$ref": "#/$defs/other_sources_breakdown"
     },
@@ -169,6 +175,12 @@
           "$ref": "#/$defs/integer_or_null"
         },
         "declared_profit_44ad": {
+          "$ref": "#/$defs/integer_or_null"
+        },
+        "speculation_income": {
+          "$ref": "#/$defs/integer_or_null"
+        },
+        "fno_income": {
           "$ref": "#/$defs/integer_or_null"
         },
         "total_salaries_gross": {
@@ -995,6 +1007,33 @@
             "integer",
             "null"
           ]
+        }
+      }
+    },
+    "business_segment": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "heading",
+        "profit_as_per_pnl",
+        "loss_carried_forward",
+        "brought_forward_loss_set_off"
+      ],
+      "properties": {
+        "heading": {
+          "$ref": "#/$defs/string_or_null"
+        },
+        "profit_as_per_pnl": {
+          "$ref": "#/$defs/integer_or_null"
+        },
+        "loss_carried_forward": {
+          "$ref": "#/$defs/integer_or_null"
+        },
+        "brought_forward_loss_set_off": {
+          "$ref": "#/$defs/integer_or_null"
         }
       }
     }
