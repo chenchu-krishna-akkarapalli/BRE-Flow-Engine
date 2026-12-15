@@ -1045,13 +1045,16 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
     set((state) => {
       const draft = { ...state.draft };
       const evaluated = (fields.evaluated as Record<string, unknown>) ?? {};
-      const gross = Number(evaluated.monthlyGrossSalary ?? fields.grossSalary ?? 0);
+      const gross = Number(
+        evaluated.monthlyGrossSalary ?? fields.averageGrossSalary ?? fields.grossSalary ?? 0,
+      );
       if (gross > 0) {
         draft.grossSalary = gross;
       }
       const breakdown = (fields.transparentBreakdown as Record<string, unknown>) ?? {};
       const net = Number(
         evaluated.monthlyNetSalary ??
+        fields.averageNetSalary ??
         breakdown.monthlyNetSalary ??
         fields.netSalary ??
         fields.monthlyNetSalary ??

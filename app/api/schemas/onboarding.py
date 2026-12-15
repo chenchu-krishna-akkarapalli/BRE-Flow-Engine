@@ -1311,6 +1311,52 @@ class PayslipExtractionResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class PayslipMonthSummary(BaseModel):
+    """Per-slip result inside a 3-payslip batch extraction."""
+
+    filename: str
+    extractionStatus: str = "SUCCESS"
+    message: str = ""
+    payPeriod: Optional[str] = None
+    grossSalary: Optional[float] = None
+    netSalary: Optional[float] = None
+    totalDeductions: Optional[float] = None
+    extractionSource: Optional[str] = None
+    textSource: Optional[str] = None
+    extractionConfidence: Optional[float] = None
+    reviewRequired: bool = True
+    reviewReasons: List[str] = Field(default_factory=list)
+    extracted: Dict[str, Any] = Field(default_factory=dict)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class PayslipBatchExtractionResponse(BaseModel):
+    """Aggregated 3-payslip extraction with verified averages for Gross and Net salary."""
+
+    slipCount: int
+    expectedCount: int = 3
+    averageGrossSalary: float
+    averageNetSalary: float
+    averageTotalDeductions: float = 0.0
+    annualGrossProjection: float = 0.0
+    minGrossSalary: float = 0.0
+    maxGrossSalary: float = 0.0
+    minNetSalary: float = 0.0
+    maxNetSalary: float = 0.0
+    grossVariancePct: float = 0.0
+    salaryPaymentMethod: str = "Bank Account"
+    employerName: Optional[str] = None
+    applicantName: Optional[str] = None
+    panNumber: Optional[str] = None
+    reviewRequired: bool = True
+    reviewReasons: List[str] = Field(default_factory=list)
+    monthBreakdown: List[PayslipMonthSummary] = Field(default_factory=list)
+    evaluated: Dict[str, Any] = Field(default_factory=dict)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
 # single concise context line
 class CoiExtractionResponse(BaseModel):
     """Step-3 COI fields lifted off an uploaded Computation of Income PDF report."""

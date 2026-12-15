@@ -20,7 +20,8 @@ members = [
     "crates/itr-domain",
     "crates/itr-parser",
     "crates/itr-validation",
-    "crates/itr-cli"
+    "crates/itr-cli",
+    "crates/payslip-cli"
 ]
 resolver = "2"
 

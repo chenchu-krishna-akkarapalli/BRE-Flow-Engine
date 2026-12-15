@@ -50,8 +50,17 @@ class Settings(BaseSettings):
     CIBIL_ENGINE_BINARY: str = ""
     CIBIL_ENGINE_TIMEOUT_S: float = 25.0
 
-    # Payslip reading: pdfium text layer, Tesseract OCR for scanned pages (no network).
+    # Payslip reading: Rust payslip-cli engine + pdfium/Tesseract OCR + local Ollama fallback.
+    PAYSLIP_ENGINE_BINARY: str = ""
+    PAYSLIP_ENGINE_TIMEOUT_S: float = 25.0
     PAYSLIP_OCR_TIMEOUT_S: float = 60.0
+    PAYSLIP_OCR_BACKEND: str = "tesseract"
+    # Hybrid pipeline: deterministic spatial/alias extraction runs before Ollama.
+    PAYSLIP_DETERMINISTIC_FIRST: bool = True
+    # Bound concurrent Ollama requests so 8 GB VRAM does not spill to CPU.
+    PAYSLIP_LLM_MAX_CONCURRENCY: int = 1
+    # Flag 3-payslip batches when (max - min) / avg exceeds this percentage.
+    PAYSLIP_VARIANCE_THRESHOLD_PCT: float = 25.0
     # The local model that reads every payslip. Runs in Ollama on this host or
     # private network; no external API is used.
     PAYSLIP_LLM_URL: str = "http://127.0.0.1:11434"

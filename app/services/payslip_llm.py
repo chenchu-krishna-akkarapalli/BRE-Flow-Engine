@@ -8,11 +8,13 @@ A failed answer gets one retry with the reasons spelled out; whatever still fail
 is returned as needs-review, never as verified.
 """
 
+import asyncio
 import json
 import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -84,6 +86,18 @@ _SCHEMA = {
 
 # Tests inject an httpx.MockTransport here; production uses the network default.
 _transport: Optional[httpx.AsyncBaseTransport] = None
+# Per-event-loop semaphore bounding concurrent Ollama calls so 8 GB VRAM stays healthy.
+_loop_semaphores: "WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = WeakKeyDictionary()
+
+
+def _llm_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _loop_semaphores.get(loop)
+    limit = max(int(getattr(settings, "PAYSLIP_LLM_MAX_CONCURRENCY", 1) or 1), 1)
+    if sem is None:
+        sem = asyncio.Semaphore(limit)
+        _loop_semaphores[loop] = sem
+    return sem
 
 
 class ModelUnavailable(RuntimeError):
@@ -232,6 +246,20 @@ def build_statement(
     gross = total("gross_salary", "GROSS PAY", earnings)
     deducted = total("total_deductions", "TOTAL DEDUCTIONS", deductions)
     net = total("net_pay", "NET PAY")
+    # If OCR garbled the printed total_deductions cell (e.g. "2572.00" -> "25 72.00") so
+    # find_source_line failed, but grounded gross - sum(deductions) == grounded net, the
+    # deduction sum is arithmetically corroborated by two grounded totals.
+    if (
+        deducted is None
+        and "llm_ungrounded_total_deductions" in failures
+        and deductions
+        and gross is not None
+        and net is not None
+    ):
+        ded_sum = round(sum(i["amount"]["value"] for i in deductions), 2)
+        if abs((gross["value"] - ded_sum) - net["value"]) <= 1.0:
+            failures = [f for f in failures if f != "llm_ungrounded_total_deductions"]
+            deducted = _amount(ded_sum, "TOTAL DEDUCTIONS", "computed_from_components", 0.75)
     # Some slips print gross and deductions but no net line. Derived from two printed
     # totals (whose items the gate still sums) and marked computed, never as read.
     if net is None and extracted.get("net_pay") is None and gross and deducted and not any(
@@ -323,12 +351,14 @@ async def _ask(
     if num_ctx is not None:
         request["options"]["num_ctx"] = num_ctx
     try:
-        async with httpx.AsyncClient(
-            base_url=settings.PAYSLIP_LLM_URL, timeout=timeout_s, transport=_transport
-        ) as client:
-            response = await client.post("/api/chat", json=request)
-            response.raise_for_status()
-            body = response.json()
+        async with _llm_semaphore():
+            # Local/private Ollama must bypass host HTTP_PROXY env vars.
+            async with httpx.AsyncClient(
+                base_url=settings.PAYSLIP_LLM_URL, timeout=timeout_s, transport=_transport, trust_env=False
+            ) as client:
+                response = await client.post("/api/chat", json=request)
+                response.raise_for_status()
+                body = response.json()
     except httpx.TimeoutException as exc:
         raise ModelUnavailable(f"the local model did not answer within {settings.PAYSLIP_LLM_TIMEOUT_S:.0f}s") from exc
     except httpx.HTTPStatusError as exc:
@@ -347,11 +377,25 @@ async def _ask(
     return answer if isinstance(answer, dict) else None
 
 
+_TAX_WORKSHEET_START = re.compile(
+    r"\b(?:income\s+tax\s+worksheet|tax\s+working|deduction\s+under\s+chapter\s+vi-a|taxable\s+hra\s+calculation)\b",
+    re.IGNORECASE,
+)
+
+
+def _trim_tax_worksheet(lines: List[str]) -> List[str]:
+    """Stop before annual Income Tax Worksheet tables printed below Net Pay."""
+    for idx, line in enumerate(lines):
+        if _TAX_WORKSHEET_START.search(line):
+            return lines[:idx] if idx > 0 else lines
+    return lines
+
+
 async def extract(rows: List[Row], doc_id: str) -> Optional[Extraction]:
     """Read a payslip with the local model; the best verified attempt, or None if it never answered usably."""
     lines = [row.text() for row in rows]
     pages = [row.page for row in rows]
-    prompt = "\n".join(lines)
+    prompt = "\n".join(_trim_tax_worksheet(lines))
     best: Optional[Extraction] = None
     repair = None
     # PAYSLIP_LLM_TIMEOUT_S bounds the whole read, first answer and retry together.

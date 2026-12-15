@@ -1,6 +1,7 @@
+import asyncio
 import json
 import time
-from typing import Any, Dict, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
@@ -23,6 +24,7 @@ from app.api.schemas.onboarding import (
     OtpSendResponse,
     OtpVerifyRequest,
     OtpVerifyResponse,
+    PayslipBatchExtractionResponse,
     PayslipExtractionResponse,
     RejectionReasonDetail,
 )
@@ -36,7 +38,11 @@ from app.services.cibil_service import CibilEngineError, extract_cibil_report
 from app.services.coi_service import CoiEngineError, extract_coi_report
 from app.services.export_service import build_excel, build_pdf
 from app.services.ocr_service import extract_aadhaar_card, extract_pan_card, validate_upload
-from app.services.payslip_service import PayslipEngineError, extract_payslip_report
+from app.services.payslip_service import (
+    PayslipEngineError,
+    extract_payslip_batch,
+    extract_payslip_report,
+)
 from app.services.itr_service import ItrEngineError, ItrDocumentError, process_itr_pdf
 from app.services.income_service import income_service
 from app.services.foir_service import foir_service
@@ -540,6 +546,91 @@ async def extract_payslip_report_document(
         extraction_status=extraction_status,
         message=message,
         extracted=extracted,
+    )
+
+
+@router.post("/documents/payslip/extract-batch", response_model=PayslipBatchExtractionResponse)
+async def extract_payslip_batch_documents(
+    files: List[UploadFile] = File(..., description="Up to 3 monthly Payslip PDFs, 5 MB each."),
+    tenant_id: str = Depends(get_current_tenant),
+):
+    """Parse 1-3 monthly Payslips with the hybrid pipeline and return averaged Gross & Net salary."""
+    if not files:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Upload at least 1 payslip PDF.")
+    if len(files) > 3:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Upload at most 3 payslip PDFs.")
+
+    uploads = []
+    for f in files:
+        content = await f.read()
+        fname = f.filename or "payslip-report.pdf"
+        if len(content) > 5 * 1024 * 1024:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                f"'{fname}' exceeds the 5 MB limit.",
+            )
+        uploads.append((content, f.content_type, fname))
+
+    try:
+        result = await extract_payslip_batch(uploads)
+    except PayslipEngineError as exc:
+        logger.error(f"Payslip batch engine unavailable for tenant '{tenant_id}': {exc}")
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc))
+
+    return PayslipBatchExtractionResponse(**result)
+
+
+@router.post("/documents/payslip/extract-batch/stream")
+async def extract_payslip_batch_stream(
+    files: List[UploadFile] = File(..., description="Up to 3 monthly Payslip PDFs, 5 MB each."),
+    tenant_id: str = Depends(get_current_tenant),
+):
+    """Stream live pipeline events (SSE) while parsing 1-3 monthly Payslips."""
+    if not files:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Upload at least 1 payslip PDF.")
+    if len(files) > 3:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Upload at most 3 payslip PDFs.")
+
+    uploads = []
+    for f in files:
+        content = await f.read()
+        fname = f.filename or "payslip-report.pdf"
+        if len(content) > 5 * 1024 * 1024:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                f"'{fname}' exceeds the 5 MB limit.",
+            )
+        uploads.append((content, f.content_type, fname))
+
+    queue: "asyncio.Queue[Optional[str]]" = asyncio.Queue()
+
+    async def _on_event(event: Dict[str, Any]) -> None:
+        await queue.put(f"data: {json.dumps(event)}\n\n")
+
+    async def _worker() -> None:
+        try:
+            result = await extract_payslip_batch(uploads, on_event=_on_event)
+            validated = PayslipBatchExtractionResponse(**result).model_dump()
+            await queue.put(f"data: {json.dumps({'type': 'result', 'payload': validated})}\n\n")
+        except Exception as exc:
+            logger.error(f"Payslip stream failed for tenant '{tenant_id}': {exc}")
+            await queue.put(f"data: {json.dumps({'type': 'error', 'detail': str(exc)})}\n\n")
+        finally:
+            await queue.put(None)
+
+    asyncio.create_task(_worker())
+
+    async def _event_generator():
+        while True:
+            chunk = await queue.get()
+            if chunk is None:
+                break
+            yield chunk
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

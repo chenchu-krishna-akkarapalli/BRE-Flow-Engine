@@ -81,6 +81,9 @@ services:
       - PAYSLIP_LLM_URL=http://ollama:11434
       - PAYSLIP_LLM_MODEL=${PAYSLIP_LLM_MODEL:-qwen2.5:7b-instruct}
       - PAYSLIP_LLM_TIMEOUT_S=${PAYSLIP_LLM_TIMEOUT_S:-300}
+      - PAYSLIP_DETERMINISTIC_FIRST=${PAYSLIP_DETERMINISTIC_FIRST:-true}
+      - PAYSLIP_LLM_MAX_CONCURRENCY=${PAYSLIP_LLM_MAX_CONCURRENCY:-1}
+      - PAYSLIP_VARIANCE_THRESHOLD_PCT=${PAYSLIP_VARIANCE_THRESHOLD_PCT:-25.0}
     depends_on:
       postgres:
         condition: service_healthy
@@ -117,6 +120,10 @@ services:
       - COI_ENGINE_BINARY=/usr/local/bin/coi-cli
       - ITR_ENGINE_BINARY=/usr/local/bin/itr-cli
       - OCR_REQUIRE_REAL=false
+      - PAYSLIP_LLM_URL=http://ollama:11434
+      - PAYSLIP_LLM_MODEL=${PAYSLIP_LLM_MODEL:-qwen2.5:7b-instruct}
+      - PAYSLIP_LLM_TIMEOUT_S=${PAYSLIP_LLM_TIMEOUT_S:-300}
+      - PAYSLIP_DETERMINISTIC_FIRST=${PAYSLIP_DETERMINISTIC_FIRST:-true}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - EMAIL_FROM=${EMAIL_FROM:-FlowBRE Onboarding <onboarding@resend.dev>}
       - FRONTEND_LOGIN_URL=${FRONTEND_LOGIN_URL:-http://localhost:3000/auth/login}
@@ -202,6 +209,9 @@ services:
       # cache stay entirely on an 8 GB GPU instead of spilling layers to the CPU.
       - OLLAMA_FLASH_ATTENTION=1
       - OLLAMA_KV_CACHE_TYPE=q8_0
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_MAX_QUEUE=128
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 10s

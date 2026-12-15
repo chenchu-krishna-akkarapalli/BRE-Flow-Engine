@@ -357,6 +357,44 @@ export interface PayslipExtraction {
   extracted: Record<string, string | number | boolean | null>;
 }
 
+export interface PayslipMonthSummary {
+  filename: string;
+  extractionStatus: string;
+  message: string;
+  payPeriod: string | null;
+  grossSalary: number | null;
+  netSalary: number | null;
+  totalDeductions: number | null;
+  extractionSource: string | null;
+  textSource: string | null;
+  extractionConfidence: number | null;
+  reviewRequired: boolean;
+  reviewReasons: string[];
+  extracted: Record<string, unknown>;
+}
+
+export interface PayslipBatchExtraction {
+  slipCount: number;
+  expectedCount: number;
+  averageGrossSalary: number;
+  averageNetSalary: number;
+  averageTotalDeductions: number;
+  annualGrossProjection: number;
+  minGrossSalary: number;
+  maxGrossSalary: number;
+  minNetSalary: number;
+  maxNetSalary: number;
+  grossVariancePct: number;
+  salaryPaymentMethod: string;
+  employerName: string | null;
+  applicantName: string | null;
+  panNumber: string | null;
+  reviewRequired: boolean;
+  reviewReasons: string[];
+  monthBreakdown: PayslipMonthSummary[];
+  evaluated: Record<string, unknown>;
+}
+
 export async function extractPayslipReport(file: File): Promise<PayslipExtraction> {
   const form = new FormData();
   form.append("file", file);
@@ -375,6 +413,120 @@ export async function extractPayslipReport(file: File): Promise<PayslipExtractio
     throw new ApiError(response.status, body?.detail ?? `Payslip parsing failed (${response.status}).`);
   }
   return (await response.json()) as PayslipExtraction;
+}
+
+export async function extractPayslipBatch(files: File[]): Promise<PayslipBatchExtraction> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file);
+  }
+
+  const response = await fetchWithRetry(`${API_BASE}/api/v1/onboarding/documents/payslip/extract-batch`, {
+    method: "POST",
+    headers: { "X-Tenant-ID": TENANT_ID },
+    body: form,
+    timeoutMs: 420_000,
+    retries: 0,
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(response.status, body?.detail ?? `Payslip batch parsing failed (${response.status}).`);
+  }
+  return (await response.json()) as PayslipBatchExtraction;
+}
+
+export interface PayslipPipelineEvent {
+  type: "step";
+  fileIndex: number | null;
+  filename: string;
+  stepKey: string;
+  label: string;
+  status: "in_progress" | "done" | "warning" | "failed";
+  detail?: string | null;
+  accuracyPct?: number | null;
+}
+
+export async function extractPayslipBatchStream(
+  files: File[],
+  onEvent: (event: PayslipPipelineEvent) => void,
+): Promise<PayslipBatchExtraction> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file);
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 420_000);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/v1/onboarding/documents/payslip/extract-batch/stream`, {
+      method: "POST",
+      headers: { "X-Tenant-ID": TENANT_ID },
+      body: form,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError(504, "The payslip pipeline timed out after 420s.");
+    }
+    throw err;
+  }
+
+  if (!response.ok) {
+    clearTimeout(timeoutId);
+    const body = await response.json().catch(() => null);
+    throw new ApiError(response.status, body?.detail ?? `Payslip batch parsing failed (${response.status}).`);
+  }
+  if (!response.body) {
+    clearTimeout(timeoutId);
+    throw new ApiError(500, "Streaming response body was unavailable.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult: PayslipBatchExtraction | null = null;
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let sepIdx = buffer.indexOf("\n\n");
+      while (sepIdx !== -1) {
+        const rawBlock = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        for (const line of rawBlock.split("\n")) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr) continue;
+          const msg = JSON.parse(jsonStr) as
+            | PayslipPipelineEvent
+            | { type: "result"; payload: PayslipBatchExtraction }
+            | { type: "error"; detail?: string };
+          if (msg.type === "step") {
+            onEvent(msg);
+          } else if (msg.type === "result") {
+            finalResult = msg.payload;
+          } else if (msg.type === "error") {
+            throw new ApiError(422, msg.detail ?? "Payslip pipeline failed.");
+          }
+        }
+        sepIdx = buffer.indexOf("\n\n");
+      }
+    }
+  } finally {
+    clearTimeout(timeoutId);
+    reader.releaseLock();
+  }
+
+  if (!finalResult) {
+    throw new ApiError(500, "Payslip stream ended without a final result.");
+  }
+  return finalResult;
 }
 
 export interface CoiExtraction {
