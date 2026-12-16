@@ -24,7 +24,7 @@ fn cap_month(idx: usize) -> String {
 fn month_year_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(jan(?:uary)?|feb(?:ruary|uary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember|t)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[\s,./'-]*((?:19|20)\d{2}|'\d{2}|\d{2})\b")
+        Regex::new(r"(?i)\b(jan(?:uary)?|feb(?:ruary|uary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember|t)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[\s,./'|-]*((?:19|20)\d{2}|'\d{2}|\d{2})\b")
             .unwrap()
     })
 }
@@ -123,6 +123,7 @@ impl ColumnProfile {
                 || up.contains("PROJECTED")
                 || up.contains("FIXED")
                 || up.contains("CUMULATIVE")
+                || up.contains("REFERENCE")
                 || up == "RATE"
                 || up == "BASE"
                 || up == "STD RATE"
@@ -132,7 +133,7 @@ impl ColumnProfile {
                 prof.payable_x = Some(x);
             } else if up.contains("ACTUAL") {
                 prof.actual_x = Some(x);
-            } else if up.contains("THIS MONTH") {
+            } else if up.contains("THIS MONTH") || up == "MONTHLY" {
                 prof.this_month_x = Some(x);
             } else if up.contains("ARREAR") {
                 prof.arrears_x = Some(x);
@@ -260,20 +261,69 @@ fn is_stop_table(lbl: &str) -> bool {
         || up.starts_with("TDS DEDUCTED")
 }
 
-fn extract_period(rows: &[CellRow]) -> Period {
-    let mut indices: Vec<usize> = (0..rows.len().min(25)).collect();
-    indices.sort_by_key(|&i| {
-        let up = rows[i].joined().to_ascii_uppercase();
-        if up.contains("PAYSLIP") || up.contains("PAY SLIP") || up.contains("SALARY SLIP") || up.contains("MONTH") || up.contains("PERIOD") {
-            0
-        } else {
-            1
-        }
-    });
+fn is_excluded_date_context(up: &str) -> bool {
+    up.contains("DOB")
+        || up.contains("DATE OF BIRTH")
+        || up.contains("DOJ")
+        || up.contains("DATE OF JOINING")
+        || up.contains("JOINING")
+        || up.contains("APPOINTMENT")
+        || up.contains("RETIREMENT")
+        || up.contains("INCREMENT")
+        || up.contains("W.E.F")
+        || up.contains("PRINT DATE")
+        || up.contains("FINANCIAL YEAR")
+        || up.contains("ASSESSMENT")
+}
 
-    for &i in &indices {
-        let text = rows[i].joined();
-        if let Some(cap) = month_year_re().captures(&text) {
+fn filtered_period_text(row: &CellRow) -> (String, bool) {
+    let joined_up = row.joined().to_ascii_uppercase();
+    let positive = joined_up.contains("PAYSLIP")
+        || joined_up.contains("PAY SLIP")
+        || joined_up.contains("SALARY SLIP")
+        || joined_up.contains("PAY PERIOD")
+        || joined_up.contains("PAY MONTH")
+        || joined_up.contains("FOR THE MONTH");
+    let mut kept: Vec<&str> = Vec::new();
+    let mut idx = 0;
+    while idx < row.cells.len() {
+        let cell = row.cells[idx].as_str();
+        let up = cell.to_ascii_uppercase();
+        if is_excluded_date_context(&up) {
+            if !cell.contains(':') && idx + 1 < row.cells.len() {
+                idx += 2;
+                continue;
+            }
+            idx += 1;
+            continue;
+        }
+        kept.push(cell);
+        idx += 1;
+    }
+    (kept.join(" | "), positive)
+}
+
+fn extract_period(rows: &[CellRow]) -> Period {
+    let mut items: Vec<(u8, String, bool)> = Vec::new();
+    for (pos_idx, row) in rows.iter().take(35).enumerate() {
+        let (text, positive) = filtered_period_text(row);
+        if text.trim().is_empty() {
+            continue;
+        }
+        let up = text.to_ascii_uppercase();
+        let prio = if positive {
+            0
+        } else if up.contains("MONTH") || up.contains("PERIOD") || pos_idx < 10 {
+            1
+        } else {
+            2
+        };
+        items.push((prio, text, positive));
+    }
+    items.sort_by_key(|item| item.0);
+
+    for (_, text, _) in &items {
+        if let Some(cap) = month_year_re().captures(text) {
             let m_raw = cap.get(1).unwrap().as_str().to_ascii_lowercase();
             let prefix = &m_raw[..3];
             let yr_raw = cap.get(2).unwrap().as_str().trim_start_matches('\'');
@@ -294,12 +344,11 @@ fn extract_period(rows: &[CellRow]) -> Period {
         }
     }
 
-    for &i in &indices {
-        let text = rows[i].joined();
-        if let Some(cap) = numeric_date_re().captures(&text).or_else(|| month_year_num_re().captures(&text)) {
+    for (_, text, positive) in &items {
+        if let Some(cap) = numeric_date_re().captures(text).or_else(|| month_year_num_re().captures(text)) {
             let m_num: usize = cap.get(1).unwrap().as_str().parse().unwrap_or(0);
             let yr: i32 = cap.get(2).unwrap().as_str().parse().unwrap_or(0);
-            if (1..=12).contains(&m_num) && (2000..=2099).contains(&yr) {
+            if (1..=12).contains(&m_num) && (*positive || (2020..=2099).contains(&yr)) && (2000..=2099).contains(&yr) {
                 return Period {
                     period_type: "monthly",
                     month: Some(cap_month(m_num - 1)),
@@ -559,45 +608,24 @@ pub fn parse_payslip(rows: &[CellRow], page_count: u32, text_source: &'static st
             continue;
         }
 
-        // Totals rows can have special labels like "GROSS EARNINGS | Rs. | 56,503.94" (which sums This month + Arrears).
-        if is_gross_total_label(first) {
-            // On explicit Gross Earnings summary row, pick the final printed grand total (last numeric cell not in YTD).
-            let mut val = None;
-            for idx in (1..row.cells.len()).rev() {
-                let x = row.xs.get(idx).copied().unwrap_or(idx as f32 * 100.0);
-                if profile.is_skipped_x(x) {
-                    continue;
-                }
-                if let Some(p) = parse_amount_paise(&row.cells[idx]) {
-                    val = Some(p);
-                    break;
-                }
-            }
+        // Use the same column profile for items and summaries. With no
+        // named column, the last non-YTD value is the printed grand total.
+        if is_gross_total_label(first) || is_deduction_total_label(first) {
+            let val = if profile.payable_x.is_some() || profile.amount_x.is_some() {
+                row_label_and_paise(row, &profile).map(|(_, p)| p)
+            } else {
+                (1..row.cells.len()).rev().find_map(|idx| {
+                    let x = row.xs.get(idx).copied().unwrap_or(idx as f32 * 100.0);
+                    if profile.is_skipped_x(x) {
+                        None
+                    } else {
+                        parse_amount_paise(&row.cells[idx])
+                    }
+                })
+            };
+            let target = if is_gross_total_label(first) { &mut gross } else { &mut total_deductions };
             if let Some(p) = val {
-                if gross.is_none() {
-                    gross = Some(AmountValue::from_paise(p, first, "rust_rule", 0.95));
-                }
-            }
-            section = None;
-            continue;
-        }
-
-        if is_deduction_total_label(first) {
-            let mut val = None;
-            for idx in (1..row.cells.len()).rev() {
-                let x = row.xs.get(idx).copied().unwrap_or(idx as f32 * 100.0);
-                if profile.is_skipped_x(x) {
-                    continue;
-                }
-                if let Some(p) = parse_amount_paise(&row.cells[idx]) {
-                    val = Some(p);
-                    break;
-                }
-            }
-            if let Some(p) = val {
-                if total_deductions.is_none() {
-                    total_deductions = Some(AmountValue::from_paise(p, first, "rust_rule", 0.95));
-                }
+                target.get_or_insert_with(|| AmountValue::from_paise(p, first, "rust_rule", 0.95));
             }
             section = None;
             continue;

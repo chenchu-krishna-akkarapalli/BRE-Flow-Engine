@@ -77,6 +77,11 @@ fn is_table_end_row(row: &CellRow) -> bool {
 }
 
 fn is_total_row(row: &CellRow) -> bool {
+    // A "Total" column heading is not a summary. A populated total also
+    // ends the search for staggered headings in already separated tables.
+    if !row.cells.iter().any(|c| c.chars().any(|ch| ch.is_ascii_digit())) {
+        return false;
+    }
     row.cells.iter().any(|c| {
         let up = c.trim().to_ascii_uppercase();
         up == "TOTAL"
@@ -311,7 +316,7 @@ pub fn split_multi_zone_tables(rows: Vec<CellRow>) -> Vec<CellRow> {
         // and another zone header appears within a few rows to the right.
         if anchors.len() == 1 && (zone_earnings_re().is_match(anchors[0].1) || zone_deductions_re().is_match(anchors[0].1)) {
             for look in (i + 1)..rows.len().min(i + 12) {
-                if rows[look].page != row.page || is_table_end_row(&rows[look]) {
+                if rows[look].page != row.page || is_table_end_row(&rows[look]) || is_total_row(&rows[look]) {
                     break;
                 }
                 if let Some((c, x)) = rows[look]
@@ -396,7 +401,7 @@ pub fn split_multi_zone_tables(rows: Vec<CellRow>) -> Vec<CellRow> {
             }
             let cut = if !label_xs.is_empty() {
                 // Earliest real label column after a left-zone amount, or right_x if tightly aligned.
-                label_xs.into_iter().fold(f32::INFINITY, f32::min) - 2.0
+                label_xs.into_iter().fold(right_x, f32::min) - 2.0
             } else {
                 right_x - (right_x - left_x) * 0.05
             };

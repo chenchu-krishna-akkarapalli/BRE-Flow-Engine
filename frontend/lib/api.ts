@@ -375,6 +375,7 @@ export interface PayslipMonthSummary {
 
 export interface PayslipBatchExtraction {
   slipCount: number;
+  verifiedSlipCount?: number;
   expectedCount: number;
   averageGrossSalary: number;
   averageNetSalary: number;

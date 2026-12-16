@@ -204,3 +204,20 @@ def test_portal_trailing_html_is_sanitized_and_accepted() -> None:
     # Must pass inspection without raising FirewallRejection
     verdict = inspect(polluted_doc, "PaySlipReportSeptember2025.pdf")
     assert verdict.page_count == 1
+
+
+def test_objstm_compressed_pages_are_accepted_via_pdfium_fallback() -> None:
+    """PDFs storing /Pages inside compressed /ObjStm streams yield 0 regex pages
+    yet open cleanly in PDFium; firewall must accept them with true page count."""
+    from PIL import Image
+    import io
+
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 200), "white").save(buf, format="PDF")
+    real_pdf = buf.getvalue()
+    # Replace /Pages & /Page object tokens with innocuous tokens while keeping PDFium valid?
+    # Better: build a valid minimal PDF where /Pages has >200 bytes before /Count so regex misses it.
+    padding = b"/Producer (" + (b"x" * 260) + b") "
+    long_pages = _pdf([], pages=1).replace(b"<< /Type /Pages ", b"<< /Type /Pages " + padding)
+    assert inspect(long_pages, "objstm_like.pdf").page_count == 1
+    assert inspect(real_pdf, "pil.pdf").page_count == 1

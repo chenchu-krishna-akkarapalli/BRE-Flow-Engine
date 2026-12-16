@@ -119,12 +119,16 @@ def aggregate_payslips(
         net_p = _paise(fields.get("netSalary"))
         ded_p = _paise((fields.get("transparentBreakdown") or {}).get("totalDeductions"))
 
-        if gross_p is not None and gross_p > 0:
-            gross_paise_list.append(gross_p)
-        if net_p is not None and net_p > 0:
-            net_paise_list.append(net_p)
-        if ded_p is not None and ded_p >= 0:
-            ded_paise_list.append(ded_p)
+        # Use the same verified month set for both averages. Keep provisional
+        # amounts visible only in monthBreakdown for manual review.
+        if status == "SUCCESS" and not fields.get("reviewRequired", True):
+            if gross_p and net_p and 0 < net_p <= gross_p:
+                gross_paise_list.append(gross_p)
+                net_paise_list.append(net_p)
+                if ded_p is not None and ded_p >= 0:
+                    ded_paise_list.append(ded_p)
+            else:
+                reasons.append("invalid_salary_totals")
 
         pm = fields.get("salaryPaymentMethod")
         if pm:
@@ -188,6 +192,7 @@ def aggregate_payslips(
 
     return {
         "slipCount": len(slips),
+        "verifiedSlipCount": len(gross_paise_list),
         "expectedCount": expected_count,
         "averageGrossSalary": avg_gross,
         "averageNetSalary": avg_net,

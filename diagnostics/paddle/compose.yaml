@@ -1,0 +1,39 @@
+name: payslip-inspector
+services:
+  inspector:
+    image: flowbre-paddle-inspect:dev
+    build: .
+    ports:
+      - "127.0.0.1:8046:8046"
+    volumes:
+      - .:/inspect:ro
+      # Namespace package excludes services/__init__.py and unrelated database/BRE imports.
+      - ../../app/constants:/repo/app/constants:ro
+      - ../../app/core:/repo/app/core:ro
+      - ../../app/services/payslip_reader.py:/repo/app/services/payslip_reader.py:ro
+      - ../../app/services/payslip_service.py:/repo/app/services/payslip_service.py:ro
+      - ../../app/services/payslip_paddle_vl.py:/repo/app/services/payslip_paddle_vl.py:ro
+      - ../../app/services/payslip_table_structure.py:/repo/app/services/payslip_table_structure.py:ro
+      - ../../app/services/payslip_layout.py:/repo/app/services/payslip_layout.py:ro
+      - ../../app/services/payslip_layout_client.py:/repo/app/services/payslip_layout_client.py:ro
+      - ../../app/services/payslip_segmenter.py:/repo/app/services/payslip_segmenter.py:ro
+      - ../../app/services/payslip_deterministic.py:/repo/app/services/payslip_deterministic.py:ro
+      - ../../app/services/payslip_aggregator.py:/repo/app/services/payslip_aggregator.py:ro
+      - ../../app/services/payslip_rust.py:/repo/app/services/payslip_rust.py:ro
+      - ../../app/services/payslip_gate.py:/repo/app/services/payslip_gate.py:ro
+      - ../../app/services/payslip_llm.py:/repo/app/services/payslip_llm.py:ro
+      - ../../app/services/pdf_firewall.py:/repo/app/services/pdf_firewall.py:ro
+      - ../../app/services/inference_lock.py:/repo/app/services/inference_lock.py:ro
+    environment:
+      PYTHONPATH: /inspect:/repo
+      REDIS_HOST: redis
+      HF_HUB_OFFLINE: "1"
+    networks: [local]
+    mem_limit: 5g
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+networks:
+  local:
+    external: true
+    name: ${BRE_NETWORK:-onboarding-bre-engine_default}

@@ -1,0 +1,11 @@
+paddlepaddle==3.3.1
+paddleocr[doc-parser]==3.8.0
+paddlex==3.8.0
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+python-multipart>=0.0.20
+pydantic-settings>=2.5,<3
+pypdfium2>=4.30,<6
+pytesseract>=0.3.13
+httpx>=0.28,<1
+redis>=5,<8

@@ -89,6 +89,9 @@ class Row:
     y1: float = 0.0
     confs: List[float] = field(default_factory=list)
 
+    # Full aligned evidence retained even when consumers see just the payable column.
+    columns: dict[str, str] = field(default_factory=dict)
+
     def text(self) -> str:
         return " | ".join(self.cells)
 
@@ -97,8 +100,11 @@ class Row:
 class PdfText:
     rows: List[Row]
     pages: int
-    source: str  # "pdf_text", "ocr" or "mixed"
+    source: str  # "pdf_text", "ocr", "paddle_vl" or "mixed"
     low_confidence_digits: List[str]
+    ocr_fallback_reason: Optional[str] = None
+    structural_warnings: List[str] = field(default_factory=list)
+    hierarchy_debug: List[dict] = field(default_factory=list)
 
 
 def ocr_available() -> bool:
@@ -169,91 +175,82 @@ def _run_tesseract_crop(img_gray_np, x_off: int, y_off: int, scale: float, numbe
     return glyphs, doubtful
 
 
-def _detect_table_column_crops(gray_np) -> Optional[Tuple[int, int, List[Tuple[int, int]]]]:
-    """Detect strong vertical table dividers so multi-column scans OCR cleanly per column."""
-    if cv2 is None or np is None:
+def _clean_ruled_page(gray):
+    """Estimate skew from long rules. Remove ink from borders, never crop whole columns away."""
+    h, w = gray.shape
+    if min(h, w) < 200:
         return None
-    h, w = gray_np.shape[:2]
-    if h < 200 or w < 200:
-        return None
-    _, inv = cv2.threshold(gray_np, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    vert_len = max(h // 8, 80)
-    vert_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, vert_len))
-    vert_lines = cv2.morphologyEx(inv, cv2.MORPH_OPEN, vert_kernel, iterations=1)
-    # Collapse vertical line mask to 1D x-profile; strong dividers span >= 15% of page height.
-    col_sums = (vert_lines > 0).sum(axis=0)
-    xs = np.where(col_sums >= max(h * 0.15, 100))[0]
-    if len(xs) == 0:
-        return None
+    def mask(img):
+        return cv2.threshold(img, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
 
-    # Group contiguous divider x-pixels into single divider positions, ignore outer page margins.
-    dividers: List[int] = []
-    start_x = int(xs[0])
-    prev_x = int(xs[0])
-    for val in xs[1:]:
-        iv = int(val)
-        if iv - prev_x <= 6:
-            prev_x = iv
-        else:
-            mid = (start_x + prev_x) // 2
-            if w * 0.12 < mid < w * 0.88:
-                dividers.append(mid)
-            start_x = prev_x = iv
-    mid = (start_x + prev_x) // 2
-    if w * 0.12 < mid < w * 0.88:
-        dividers.append(mid)
+    ink = mask(gray)
+    # A short opening suppresses characters while retaining sloping table rules.
+    runs = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, w // 50), np.uint8))
+    contours, _ = cv2.findContours(runs, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    angles = []
+    for contour in contours:
+        _, _, width, height = cv2.boundingRect(contour)
+        if width > w / 4 and height < width / 10:
+            dx, dy, _, _ = cv2.fitLine(contour, cv2.DIST_L2, 0, 0.01, 0.01).ravel()
+            angles.append(np.degrees(np.arctan2(dy, dx)))
+    if len(angles) < 2:
+        return None
+    angle = float(np.median(angles))
+    matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
+    gray = cv2.warpAffine(gray, matrix, (w, h), borderValue=255)
+    ink = mask(gray)
+    horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, w // 17), np.uint8))
+    vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((h // 50, 1), np.uint8))
+    gray[cv2.dilate(horizontal | vertical, np.ones((3, 3), np.uint8)) > 0] = 255
+    return gray, horizontal, vertical
 
-    # Need at least 1 internal vertical divider splitting the table into 2-4 wide columns.
-    if not dividers or len(dividers) > 3:
-        return None
-    bounds = [0] + dividers + [w]
-    cols = [(a, b) for a, b in zip(bounds, bounds[1:]) if (b - a) >= w * 0.16]
-    if len(cols) < 2:
-        return None
 
-    # Find vertical span [y_top, y_bot] covered by the internal dividers.
-    ys_all = []
-    for d in dividers:
-        ys_d = np.where(vert_lines[:, max(d - 3, 0): min(d + 4, w)] > 0)[0]
-        if len(ys_d):
-            ys_all.extend([int(ys_d.min()), int(ys_d.max())])
-    if not ys_all:
-        return None
-    y_top = max(min(ys_all) - 4, 0)
-    y_bot = min(max(ys_all) + 4, h)
-    if y_bot - y_top < h * 0.12:
-        return None
-    return y_top, y_bot, cols
+def _recover_summary(grid, glyphs, scale, number):
+    """Retry an omitted ruled summary immediately above net, one cell at a time."""
+    image, horizontal, vertical = grid
+    rows = group_rows(glyphs)
+    net = next((r for r in rows if re.match(r"^\s*(net\s*(pay|salary|amount)|take\s*home)", r.text(), re.I)), None)
+    if net is None:
+        return [], []
+    def centers(profile):
+        pixels = np.flatnonzero(profile)
+        return [int(np.mean(g)) for g in np.split(pixels, np.where(np.diff(pixels) > 1)[0] + 1) if g.size]
+
+    borders = centers((horizontal[:int(net.y0 * scale)] > 0).sum(axis=1) > image.shape[1] / 3)
+    if len(borders) < 2:
+        return [], []
+    top, bottom = borders[-2:]
+    if bottom - top > (net.y1 - net.y0) * scale * 4:
+        return [], []
+    if any(top < g.cy * scale < bottom for g in glyphs):
+        return [], []
+    xs = centers((vertical[top:bottom] > 0).sum(axis=0) > (bottom - top) / 2)
+    if not 3 <= len(xs) <= 16:
+        return [], []
+    retry, doubtful = [], []
+    for left, right in zip(xs, xs[1:]):
+        crop = image[top:bottom, left:right]
+        if not np.any(crop < 128):
+            continue
+        words, low = _run_tesseract_crop(crop, left, top, scale, number)
+        retry.extend(words)
+        doubtful.extend(low)
+    if any(_TOTAL_CELL.match(r.cells[0]) and _DIGIT.search(r.text()) for r in group_rows(retry)):
+        return retry, doubtful
+    return [], []
 
 
 def _ocr_tesseract(pil_image, scale: float, number: int) -> Tuple[List[Glyph], List[str]]:
-    enhanced = _preprocess_scan(pil_image.convert("L"))
+    gray = pil_image.convert("L")
     if cv2 is not None and np is not None:
-        gray_np = np.array(enhanced)
-        table_box = _detect_table_column_crops(gray_np)
-        if table_box is not None:
-            y_top, y_bot, cols = table_box
-            glyphs, doubtful = [], []
-            if y_top > 20:
-                g, d = _run_tesseract_crop(gray_np[:y_top, :], 0, 0, scale, number)
-                glyphs += g
-                doubtful += d
-            for cx0, cx1 in cols:
-                pad_l = 2 if cx0 > 0 else 0
-                pad_r = 2 if cx1 < gray_np.shape[1] else 0
-                crop = gray_np[y_top:y_bot, cx0 + pad_l: cx1 - pad_r]
-                if crop.size > 0:
-                    g, d = _run_tesseract_crop(crop, cx0 + pad_l, y_top, scale, number)
-                    glyphs += g
-                    doubtful += d
-            if y_bot < gray_np.shape[0] - 20:
-                g, d = _run_tesseract_crop(gray_np[y_bot:, :], 0, y_bot, scale, number)
-                glyphs += g
-                doubtful += d
+        cleaned = _clean_ruled_page(np.array(gray))
+        if cleaned is not None:
+            glyphs, doubtful = _run_tesseract_crop(cleaned[0], 0, 0, scale, number)
             if glyphs:
-                return glyphs, doubtful
+                retry, low = _recover_summary(cleaned, glyphs, scale, number)
+                return glyphs + retry, doubtful + low
 
-    image = enhanced
+    image = _preprocess_scan(gray)
     data = pytesseract.image_to_data(image, lang="eng", config=TESS_CONFIG, output_type=pytesseract.Output.DICT)
     glyphs, doubtful = [], []
     for i, text in enumerate(data["text"]):
@@ -323,7 +320,11 @@ def group_rows(glyphs: List[Glyph]) -> List[Row]:
             # Words of one phrase share a baseline; a shifted one is another cell's
             # text (a top-aligned "Amount" beside a bottom-aligned "Deductions").
             shifted = abs(g.cy - prev.cy) > BASELINE_SHIFT * height
-            if gap > cell_gap * height or shifted:
+            # A formatted amount (decimal or comma-grouped integer) followed by an alphabetic label
+            # can be two abutting table cells even without a full character gap.
+            next_label = (not g.ocr and g.text.isalpha() and
+                          re.fullmatch(r"(?:\d{1,3}(?:,\d{2,3})+|\d[\d,]*\.\d{1,2})", text.strip()))
+            if gap > cell_gap * height or shifted or next_label:
                 cells.append((text, x, min(cell_confs)))
                 text, x, cell_confs = g.text, g.x0, [g.conf]
             else:
@@ -345,8 +346,8 @@ def group_rows(glyphs: List[Glyph]) -> List[Row]:
     return [r for r in rows if r.cells]
 
 
-_EARNINGS_HEAD = re.compile(r"^\s*earnings?\b", re.IGNORECASE)
-_DEDUCTIONS_HEAD = re.compile(r"^\s*deductions?\b", re.IGNORECASE)
+_EARNINGS_HEAD = re.compile(r"^\s*(?:earnings?|emoluments?)\b", re.IGNORECASE)
+_DEDUCTIONS_HEAD = re.compile(r"^\s*(?:deductions?|recoveries)\b", re.IGNORECASE)
 # Ends the table: "Total", "Total Earnings", "Gross Earnings" - not "Gross up on ...".
 _TOTAL_CELL = re.compile(r"^\s*(total|gross\s+(earnings?|salary|pay|deductions?))\b", re.IGNORECASE)
 
@@ -363,6 +364,71 @@ def _label_after_amount(row: Row, earn: float) -> Optional[float]:
     return None
 
 
+_INLINE_PAIR = re.compile(r"^(.+?):\s*(?:rs\.?|inr|₹)?\s*(-?[\d,]+(?:\.\d{1,2})?)$", re.I)
+
+
+def expand_inline_grid(rows: List[Row]) -> List[Row]:
+    """Turn parallel key/value columns into rows, joining wrapped labels by x."""
+    out = []
+    active = False
+    pending = {}
+    page = None
+    for row in rows:
+        if row.page != page:
+            pending.clear()
+            page = row.page
+        if len(row.cells) == 1 and re.fullmatch(r"(?:earnings?|deductions?)\s*:?", row.cells[0], re.I):
+            active = True
+            pending.clear()
+            out.append(row)
+            continue
+        if not active or len(row.xs) != len(row.cells):
+            out.append(row)
+            continue
+        pairs = []
+        fragments = {}
+        j = 0
+        while j < len(row.cells):
+            cell, x = row.cells[j], row.xs[j]
+            if cell.endswith(":") and j + 1 < len(row.cells) and re.fullmatch(r"[\d,.]+", row.cells[j+1]):
+                j += 1
+                cell += row.cells[j]
+            near = min(pending, key=lambda k: abs(k-x), default=None)
+            if near is not None and abs(near-x) < max(2, row.y1-row.y0) and row.y0-pending[near][1] < 2*(row.y1-row.y0):
+                cell = pending[near][0] + " " + cell
+            match = _INLINE_PAIR.fullmatch(cell)
+            if match:
+                label, amount = match.groups()
+                pairs.append(Row(row.page, [label.strip(), amount], [x, x], row.y0, row.y1))
+            elif re.fullmatch(r"[a-zA-Z. ]+", cell):
+                fragments[x] = (cell, row.y1)
+            j += 1
+        pending = fragments
+        if pairs:
+            out.extend(pairs)
+            if any(re.match(r"net\s*(?:pay|salary)", pair.cells[0], re.I) for pair in pairs):
+                active = False
+        else:
+            out.append(row)
+    return out
+
+
+def _join_offset_amounts(rows: List[Row]) -> List[Row]:
+    """Attach a slightly offset numeric cell to an adjacent standalone label."""
+    joined = []
+    for row in rows:
+        prev = joined[-1] if joined else None
+        if (prev and prev.page == row.page and len(prev.cells) == len(row.cells) == 1
+                and prev.xs and row.xs and prev.xs[0] < row.xs[0]
+                and row.y0 < prev.y1 and _HAS_LETTER.search(prev.cells[0])
+                and re.fullmatch(r"[\d,]+\.\d{2}", row.cells[0])):
+            joined[-1] = Row(row.page, prev.cells + row.cells, prev.xs + row.xs,
+                             prev.y0, max(prev.y1, row.y1), prev.confs + row.confs)
+        else:
+            joined.append(row)
+    return joined
+
+
 def split_side_by_side(rows: List[Row]) -> List[Row]:
     """Re-emit an Earnings | Deductions table as two blocks, one per column.
 
@@ -377,14 +443,33 @@ def split_side_by_side(rows: List[Row]) -> List[Row]:
         row = rows[i]
         # A table header starts with its Earnings cell; a summary row that merely
         # mentions both ("Bank | Earnings | Deductions | Net") is not one.
-        earn = row.xs[0] if _EARNINGS_HEAD.match(row.cells[0]) else None
+        earn = row.xs[0] if row.xs and _EARNINGS_HEAD.match(row.cells[0]) else None
         ded = next((x for c, x in zip(row.cells, row.xs) if _DEDUCTIONS_HEAD.match(c)), None)
+        # A damaged group heading can still be located by two description
+        # columns followed by an explicit pair of earnings/deduction totals.
+        if (earn is None or ded is None) and i + 1 < len(rows) and not _DIGIT.search(row.text()):
+            header = rows[i + 1]
+            labels = [x for c, x in zip(header.cells, header.xs)
+                      if re.search(r"\b(description|particulars|component)\b", c, re.I)]
+            if len(labels) == 2 and header.page == row.page:
+                for following in rows[i + 2:]:
+                    if following.page != row.page or re.search(r"net\s*pay|tax worksheet", following.text(), re.I):
+                        break
+                    if re.search(r"(gross|total)\s+earnings?.*(gross|total)\s+deductions?", following.text(), re.I):
+                        earn, ded = labels
+                        row = Row(row.page, ["Earnings", "Deductions"], labels, row.y0, row.y1)
+                        break
+        if earn is None or ded is None:
+            out.append(row)
+            i += 1
+            continue
         end = next(
             (j for j in range(i + 1, len(rows))
-             if rows[j].page == row.page and any(_TOTAL_CELL.match(c) for c in rows[j].cells)),
+             if rows[j].page == row.page and _DIGIT.search(rows[j].text())
+             and any(_TOTAL_CELL.match(c) for c in rows[j].cells)),
             None,
         )
-        if earn is None or ded is None or earn >= ded or end is None:
+        if earn >= ded or end is None:
             out.append(row)
             i += 1
             continue
@@ -398,13 +483,21 @@ def split_side_by_side(rows: List[Row]) -> List[Row]:
         boundary = min([boundary] + [
             x for x in (_label_after_amount(body, earn) for body in rows[i + 1: end + 1]) if x is not None
         ])
+        # Employer contributions are a separate zone, not employee deductions.
+        contribution = next((x for c, x in zip(row.cells, row.xs)
+                             if x > ded and re.match(r"(?:employer\s+)?contributions?\b", c, re.I)), None)
+        limit = float("inf")
+        if contribution is not None:
+            limit = min([contribution] + [
+                x for x in (_label_after_amount(body, ded) for body in rows[i+1:end+1]) if x is not None
+            ])
         left: List[Row] = []
         right: List[Row] = []
         # The header row is split too: each block keeps its own "Amount | YTD" columns.
-        for body in rows[i: end + 1]:
+        for body in [row, *rows[i + 1: end + 1]]:
             parts = [
                 [(c, x) for c, x in zip(body.cells, body.xs) if x < boundary],
-                [(c, x) for c, x in zip(body.cells, body.xs) if x >= boundary],
+                [(c, x) for c, x in zip(body.cells, body.xs) if boundary <= x < limit],
             ]
             # One "Total" label often serves both columns; carry it over so the
             # deductions total is not left as a bare number.
@@ -412,18 +505,70 @@ def split_side_by_side(rows: List[Row]) -> List[Row]:
                 parts[1].insert(0, (parts[0][0][0], boundary))
             for side, part in zip((left, right), parts):
                 if part:
-                    side.append(Row(body.page, [c for c, _ in part], [x for _, x in part], y0=body.y0, y1=body.y1))
+                    xs = [x for _, x in part]
+                    confs = [conf for x, conf in zip(body.xs, body.confs) if x in xs]
+                    side.append(Row(body.page, [c for c, _ in part], xs, body.y0, body.y1,
+                                    confs if len(confs) == len(xs) else []))
         out += left + right
         i = end + 1
     return out
 
 
-def read_pdf(data: bytes) -> PdfText:
-    """Blocking (pdfium and Tesseract): call it from a worker thread."""
+def detect_page_columns(
+    pil_image,
+    scale: float,
+    region_bbox_px: Optional[Tuple[int, int, int, int]] = None,
+) -> Tuple[float, List[float]]:
+    """Estimate page/region width in PDF points and major vertical column boundaries from a scan."""
+    w_px, h_px = pil_image.size
+    safe_scale = max(scale, 0.1)
+    page_w_pt = w_px / safe_scale
+    if cv2 is None or np is None:
+        return page_w_pt, []
+    try:
+        gray = np.array(pil_image.convert("L"))
+        if region_bbox_px is not None:
+            rx0, ry0, rx1, ry1 = region_bbox_px
+            rx0, ry0 = max(0, rx0), max(0, ry0)
+            rx1, ry1 = min(w_px, rx1), min(h_px, ry1)
+            gray = gray[ry0:ry1, rx0:rx1]
+            x_offset_px = rx0
+            page_w_pt = max(rx1 - rx0, 1) / safe_scale
+        else:
+            x_offset_px = 0
+        h, w = gray.shape[:2]
+        if h < 120 or w < 200:
+            return page_w_pt, []
+        _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        # Detect vertical table border lines spanning at least 12% of region height.
+        vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(h // 10, 25), 1), np.uint8))
+        profile = (vertical > 0).sum(axis=0) > max(h // 12, 20)
+        pixels = np.flatnonzero(profile)
+        if pixels.size == 0:
+            return page_w_pt, []
+        xs_px = [int(np.mean(g)) + x_offset_px for g in np.split(pixels, np.where(np.diff(pixels) > 3)[0] + 1) if g.size]
+        return page_w_pt, [round(x / safe_scale, 2) for x in xs_px]
+    except Exception:
+        return page_w_pt, []
+
+
+def read_pdf(
+    data: bytes,
+    *,
+    force_ocr_backend: Optional[str] = None,
+    dpi: int = DPI,
+    high_res: bool = False,
+) -> PdfText:
+    """Blocking (pdfium, PaddleOCR-VL-1.6, and Tesseract): call from a worker thread."""
     glyphs: List[Glyph] = []
+    vl_rows: List[Row] = []
     doubtful: List[str] = []
     kinds = set()
     ocr_jobs: List[Tuple[int, object, float]] = []
+    fallback_reason: Optional[str] = None
+    structural_warnings: List[str] = []
+    hierarchy_debug: List[dict] = []
+    backend = (force_ocr_backend or getattr(settings, "PAYSLIP_OCR_BACKEND", "tesseract") or "tesseract").lower()
 
     with _PDFIUM_LOCK:
         pdf = pdfium.PdfDocument(data)
@@ -434,11 +579,13 @@ def read_pdf(data: bytes) -> PdfText:
                 try:
                     page_glyphs = _text_layer(page, index + 1)
                     if len(page_glyphs) < MIN_PAGE_CHARS:
-                        if not ocr_available():
+                        if backend != "paddle_vl" and not ocr_available():
                             raise OcrUnavailable()
                         width, height = page.get_size()
-                        scale = min(DPI / 72.0, MAX_SIDE_PX / max(width, height, 1.0))
+                        scale = min(dpi / 72.0, MAX_SIDE_PX / max(width, height, 1.0))
                         pil_img = page.render(scale=scale).to_pil()
+                        if high_res:
+                            pil_img = _preprocess_scan(pil_img)
                         ocr_jobs.append((index + 1, pil_img, scale))
                     else:
                         kinds.add("pdf_text")
@@ -449,13 +596,65 @@ def read_pdf(data: bytes) -> PdfText:
             pdf.close()
 
     for page_num, pil_img, scale in ocr_jobs:
+        if backend == "paddle_vl":
+            from app.services import payslip_paddle_vl
+
+            try:
+                page_w_pt, col_edges_pt = detect_page_columns(pil_img, scale)
+                page_h_pt = round(pil_img.size[1] / max(scale, 0.1), 2)
+                page_warnings: List[str] = []
+                page_debug: List[dict] = []
+                page_rows = payslip_paddle_vl.parse_page_image_sync(
+                    pil_img,
+                    page_num,
+                    page_width_pt=page_w_pt,
+                    page_height_pt=page_h_pt,
+                    col_edges_pt=col_edges_pt,
+                    high_res=high_res,
+                    scale=scale,
+                    out_warnings=page_warnings,
+                    out_debug=page_debug,
+                )
+                vl_rows.extend(page_rows)
+                structural_warnings.extend(page_warnings)
+                hierarchy_debug.extend(page_debug)
+                kinds.add("paddle_vl")
+                continue
+            except payslip_paddle_vl.PaddleVLUnavailable as exc:
+                fallback_reason = str(exc)
+                _log.warning(f"PaddleOCR-VL-1.6 fallback on page {page_num}: {exc}")
+                if not ocr_available():
+                    raise OcrUnavailable() from exc
+
         page_glyphs, page_doubtful = _ocr(pil_img, scale, page_num)
         doubtful += page_doubtful
         kinds.add("ocr")
         glyphs += page_glyphs
 
-    source = kinds.pop() if len(kinds) == 1 else "mixed"
-    return PdfText(split_side_by_side(group_rows(glyphs)), page_count, source, doubtful)
+    source = kinds.pop() if len(kinds) == 1 else ("mixed" if kinds else "pdf_text")
+    rows = _join_offset_amounts(group_rows(glyphs)) if glyphs else []
+    if vl_rows:
+        rows = sorted(rows + vl_rows, key=lambda r: r.page)
+    for row in rows:
+        # OCR often joins a printed amount to its spelling on the same line.
+        if re.search(r"\b(net\s*(pay|salary|amount)|take\s*home)\b", row.text(), re.I):
+            for i, cell in enumerate(row.cells):
+                match = re.fullmatch(r"(.+?\d)\s+(\([A-Za-z].*)", cell)
+                if match:
+                    row.cells[i:i+1] = match.groups()
+                    row.xs.insert(i+1, row.xs[i])
+                    if row.confs and i < len(row.confs):
+                        row.confs.insert(i+1, row.confs[i])
+                    break
+    return PdfText(
+        split_side_by_side(rows),
+        page_count,
+        source,
+        doubtful,
+        ocr_fallback_reason=fallback_reason,
+        structural_warnings=list(dict.fromkeys(structural_warnings)),
+        hierarchy_debug=hierarchy_debug,
+    )
 
 
 class OcrUnavailable(RuntimeError):

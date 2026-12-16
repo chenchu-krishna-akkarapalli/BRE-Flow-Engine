@@ -43,16 +43,16 @@ flowchart TD
 
 ## 2. Layer & File Map
 
-| Stage | Responsibility | Key Files & Symbols |
-| :--- | :--- | :--- |
-| **UI Upload & Review** | Multi-PDF picker (1–3 files), per-month breakdown, average display, applicant confirmation | `frontend/components/PayslipUpload.tsx`, `frontend/lib/api.ts`, `frontend/store/useOnboardingStore.ts` |
-| **API & Schemas** | Single & batch HTTP endpoints, 5 MB/file validation, response models | `app/api/v1/endpoints/onboarding.py`, `app/api/schemas/onboarding.py` |
-| **Firewall & Orchestrator** | PDF sanitization/inspection, SHA-256 hash, Rust → OCR → Deterministic → LLM routing | `app/services/pdf_firewall.py`, `app/services/payslip_service.py` |
-| **Rust Engine (`payslip-cli`)** | Fast PDF decoding (`coi-pdf`), multi-zone table splitting, accounting aliases, paise gate | `cibil-pdf-scrapper/crates/payslip-cli/src/{main,table,parser,gate}.rs`, `app/services/payslip_rust.py` |
-| **PDF Reader & Scan OCR** | Thread-safe `pypdfium2` extraction, OpenCV deskew/CLAHE, vertical-divider column-crop Tesseract | `app/services/payslip_reader.py`, `app/services/payslip_deterministic.py` |
-| **Local LLM & Arithmetic Gate** | Bounded Ollama `qwen2.5:7b-instruct` (`Semaphore(1)`, `trust_env=False`), text grounding, `±₹1` paise gate | `app/services/payslip_llm.py`, `app/services/payslip_gate.py` |
-| **3-Slip Aggregator & BRE** | Cross-slip dedup/period/identity/variance checks, Avg Gross & Avg Net → FOIR & BRE | `app/services/payslip_aggregator.py`, `app/services/bre_engine.py`, `app/services/foir_service.py` |
-| **Runtime & Container Config** | Binary path, timeouts, variance threshold, Ollama GPU settings | `app/core/config.py`, `Dockerfile`, `docker-compose.yml`, `docker-compose.gpu.yml` |
+| Stage                                   | Responsibility                                                                                                       | Key Files & Symbols                                                                                          |
+| :-------------------------------------- | :------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| **UI Upload & Review**            | Multi-PDF picker (1–3 files), per-month breakdown, average display, applicant confirmation                          | `frontend/components/PayslipUpload.tsx`, `frontend/lib/api.ts`, `frontend/store/useOnboardingStore.ts` |
+| **API & Schemas**                 | Single & batch HTTP endpoints, 5 MB/file validation, response models                                                 | `app/api/v1/endpoints/onboarding.py`, `app/api/schemas/onboarding.py`                                    |
+| **Firewall & Orchestrator**       | PDF sanitization/inspection, SHA-256 hash, Rust → OCR → Deterministic → LLM routing                               | `app/services/pdf_firewall.py`, `app/services/payslip_service.py`                                        |
+| **Rust Engine (`payslip-cli`)** | Fast PDF decoding (`coi-pdf`), multi-zone table splitting, accounting aliases, paise gate                          | `cibil-pdf-scrapper/crates/payslip-cli/src/{main,table,parser,gate}.rs`, `app/services/payslip_rust.py`  |
+| **PDF Reader & Scan OCR**         | Thread-safe `pypdfium2` extraction, OpenCV deskew/CLAHE, vertical-divider column-crop Tesseract                    | `app/services/payslip_reader.py`, `app/services/payslip_deterministic.py`                                |
+| **Local LLM & Arithmetic Gate**   | Bounded Ollama `qwen2.5:7b-instruct` (`Semaphore(1)`, `trust_env=False`), text grounding, `±₹1` paise gate | `app/services/payslip_llm.py`, `app/services/payslip_gate.py`                                            |
+| **3-Slip Aggregator & BRE**       | Cross-slip dedup/period/identity/variance checks, Avg Gross & Avg Net → FOIR & BRE                                  | `app/services/payslip_aggregator.py`, `app/services/bre_engine.py`, `app/services/foir_service.py`     |
+| **Runtime & Container Config**    | Binary path, timeouts, variance threshold, Ollama GPU settings                                                       | `app/core/config.py`, `Dockerfile`, `docker-compose.yml`, `docker-compose.gpu.yml`                   |
 
 ---
 

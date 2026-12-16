@@ -201,6 +201,7 @@ async def test_four_column_rate_monthly_arrear_total_and_tax_worksheet_cutoff():
     assert det.statement["summary"]["total_deductions"]["value"] == 2976.0
     assert det.statement["summary"]["net_pay"]["value"] == 71315.0
 
+    from app.services import payslip_rust
     rust_out = await payslip_rust.run_rows(rows)
     assert rust_out is not None
     assert rust_out["status"] == "SUCCESS"
@@ -209,3 +210,57 @@ async def test_four_column_rate_monthly_arrear_total_and_tax_worksheet_cutoff():
     assert stmt["summary"]["gross_salary"]["value"] == 74291.0
     assert stmt["summary"]["total_deductions"]["value"] == 2976.0
     assert stmt["summary"]["net_pay"]["value"] == 71315.0
+
+
+def test_salary_period_ignores_doj_dob_and_increment_dates():
+    rows_feb = [
+        Row(1, ("INDIAN RAILWAYS",), (40.0,)),
+        Row(1, ("DOB", "15-03-1990", "DOJ", "12-03-2015"), (40.0, 120.0, 260.0, 340.0)),
+        Row(1, ("Next Inc Date", "01-07-2026", "W.E.F.", "01-03-2024"), (40.0, 120.0, 260.0, 340.0)),
+        Row(1, ("Pay Slip for the month of February 2026",), (40.0,)),
+    ]
+    assert payslip_deterministic.extract_salary_period(rows_feb) == ("February", 2026)
+
+    rows_apr = [
+        Row(1, ("INDIAN RAILWAYS",), (40.0,)),
+        Row(1, ("Appointment Date: 10-03-2018", "Increment: 01-03-2024"), (40.0, 250.0)),
+        Row(1, ("Pay Month", "04/2026"), (40.0, 200.0)),
+    ]
+    assert payslip_deterministic.extract_salary_period(rows_apr) == ("April", 2026)
+
+    rows_only_doj = [
+        Row(1, ("Date of Joining", "12-03-2015"), (40.0, 200.0)),
+        Row(1, ("Basic Pay", "50000.00"), (40.0, 200.0)),
+    ]
+    assert payslip_deterministic.extract_salary_period(rows_only_doj) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_reference_amount_split_net_pay_and_pipe_month_year():
+    rows = [
+        Row(1, ("Singhal Associates",), (71.0,)),
+        Row(1, ("Payslip for the month of Jul", "2024"), (81.0, 210.0)),
+        Row(1, ("Employee Name", "HRITIK CHUGH"), (74.0, 346.0)),
+        Row(1, ("Earnings", "Reference Amount", "Amount", "Arrear Amount"), (74.0, 206.0, 318.0, 431.0)),
+        Row(1, ("Basic", "35,000.00", "35,000.00", "0"), (74.0, 206.0, 318.0, 431.0)),
+        Row(1, ("H.R.A", "15,000.00", "15,000.00", "0"), (74.0, 206.0, 318.0, 431.0)),
+        Row(1, ("Gross Earnings", "50,000.00"), (74.0, 318.0)),
+        Row(1, ("Deductions", "Amount"), (74.0, 206.0)),
+        Row(1, ("LOP", "0"), (74.0, 206.0)),
+        Row(2, ("Net", "Pay", "50,000.00"), (74.0, 98.0, 206.0)),
+    ]
+
+    det = payslip_deterministic.extract(rows)
+    assert det.statement["period"] == {"period_type": "monthly", "month": "July", "year": 2024}
+    assert det.statement["summary"]["gross_salary"]["value"] == 50000.0
+    assert det.statement["summary"]["net_pay"]["value"] == 50000.0
+    assert det.reasons == ["total_deductions_missing"]
+
+    from app.services import payslip_rust
+    rust_rows = [*rows[:-1], Row(2, ("Net Pay", "50,000.00"), (74.0, 206.0))]
+    rust_out = await payslip_rust.run_rows(rust_rows)
+    assert rust_out is not None
+    stmt = rust_out["statements"][0]
+    assert stmt["period"] == {"period_type": "monthly", "month": "July", "year": 2024}
+    assert stmt["summary"]["gross_salary"]["value"] == 50000.0
+    assert stmt["summary"]["net_pay"]["value"] == 50000.0

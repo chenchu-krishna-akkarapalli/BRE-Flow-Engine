@@ -1,0 +1,41 @@
+# Optional CPU-only PP-DocLayoutV3 layout detection service for complex/borderless payslips.
+# Start alongside the main stack only when `PAYSLIP_LAYOUT_BACKEND=pp_doclayout_v3`:
+#   docker compose -f docker-compose.yml -f docker-compose.layout.yml up -d payslip-layout
+services:
+  payslip-layout:
+    build:
+      context: ./diagnostics/paddle
+      dockerfile: Dockerfile
+    container_name: flowbre_payslip_layout
+    ports:
+      - "127.0.0.1:8081:8046"
+    volumes:
+      - ./diagnostics/paddle:/inspect:ro
+      - ./app/constants:/repo/app/constants:ro
+      - ./app/core:/repo/app/core:ro
+      - ./app/services/payslip_reader.py:/repo/app/services/payslip_reader.py:ro
+      - ./app/services/payslip_service.py:/repo/app/services/payslip_service.py:ro
+      - ./app/services/payslip_paddle_vl.py:/repo/app/services/payslip_paddle_vl.py:ro
+      - ./app/services/payslip_table_structure.py:/repo/app/services/payslip_table_structure.py:ro
+      - ./app/services/payslip_layout.py:/repo/app/services/payslip_layout.py:ro
+      - ./app/services/payslip_layout_client.py:/repo/app/services/payslip_layout_client.py:ro
+      - ./app/services/payslip_segmenter.py:/repo/app/services/payslip_segmenter.py:ro
+      - ./app/services/payslip_deterministic.py:/repo/app/services/payslip_deterministic.py:ro
+      - ./app/services/payslip_aggregator.py:/repo/app/services/payslip_aggregator.py:ro
+      - ./app/services/payslip_rust.py:/repo/app/services/payslip_rust.py:ro
+      - ./app/services/payslip_gate.py:/repo/app/services/payslip_gate.py:ro
+      - ./app/services/payslip_llm.py:/repo/app/services/payslip_llm.py:ro
+      - ./app/services/pdf_firewall.py:/repo/app/services/pdf_firewall.py:ro
+      - ./app/services/inference_lock.py:/repo/app/services/inference_lock.py:ro
+    environment:
+      PYTHONPATH: /inspect:/repo
+      REDIS_HOST: redis
+      HF_HUB_OFFLINE: "1"
+    mem_limit: 4g
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped

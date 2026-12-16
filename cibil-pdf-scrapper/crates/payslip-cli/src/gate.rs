@@ -68,22 +68,18 @@ pub fn evaluate(stmt: &Statement) -> GateResult {
     }
 
     if let (Some(g), Some(d), Some(n)) = (gross, ded, net) {
-        if !is_computed(stmt.summary.total_deductions.as_ref()) {
-            check(
-                (g - d - n).abs() <= TOLERANCE_PAISE,
-                "gross_minus_deductions_does_not_equal_net",
-            );
-        }
+        check(
+            (g - d - n).abs() <= TOLERANCE_PAISE,
+            "gross_minus_deductions_does_not_equal_net",
+        );
     }
 
     if let Some(d) = ded {
-        if d != 0 {
-            let sum_d = sum_items(&stmt.deductions.items);
-            check(
-                (d - sum_d).abs() <= TOLERANCE_PAISE,
-                "deduction_items_do_not_sum_to_total",
-            );
-        }
+        let sum_d = sum_items(&stmt.deductions.items);
+        check(
+            (d - sum_d).abs() <= TOLERANCE_PAISE,
+            "deduction_items_do_not_sum_to_total",
+        );
     }
 
     let status = if failures.is_empty() {

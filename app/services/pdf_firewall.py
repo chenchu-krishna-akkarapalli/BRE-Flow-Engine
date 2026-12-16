@@ -157,20 +157,50 @@ def _assert_not_a_bomb(data: bytes, filename: str) -> None:
         )
 
 
+def _probe_with_pdfium(data: bytes) -> int:
+    """Safely probe compressed (/ObjStm) or owner-locked PDFs with PDFium.
+
+    Returns the readable page count (>0), or 0 if encrypted/corrupt.
+    """
+    try:
+        import pypdfium2 as pdfium
+        from app.services.payslip_reader import _PDFIUM_LOCK
+
+        with _PDFIUM_LOCK:
+            doc = pdfium.PdfDocument(data)
+            try:
+                n = len(doc)
+                if n > 0:
+                    # Verify first page can be accessed without a password error.
+                    _ = doc[0]
+                return n
+            finally:
+                doc.close()
+    except Exception:
+        return 0
+
+
 def inspect(data: bytes, filename: str = "upload.pdf") -> FirewallVerdict:
     """Validate and bound an upload; raise FirewallRejection to refuse it."""
     data = sanitize_pdf(data)
     _assert_container(data, filename)
 
-    # Encrypted documents are refused rather than partially parsed, which would
-    # yield empty content that looks like a failed extraction.
+    pdfium_pages = 0
+
+    # Encrypted documents are refused unless only owner-restricted with an empty
+    # user password (Standard security handler readable cleanly without credentials).
     if _ENCRYPT.search(data):
-        raise FirewallRejection(
-            Threat.ENCRYPTED,
-            "Password-protected PDFs are not accepted. Upload a decrypted copy.",
-        )
+        if b"/Standard" in data:
+            pdfium_pages = _probe_with_pdfium(data)
+        if pdfium_pages <= 0:
+            raise FirewallRejection(
+                Threat.ENCRYPTED,
+                "Password-protected PDFs are not accepted. Upload a decrypted copy.",
+            )
 
     pages = _page_count(data)
+    if pages == 0:
+        pages = pdfium_pages or _probe_with_pdfium(data)
     if pages == 0:
         raise FirewallRejection(Threat.CORRUPT, f"'{filename}' contains no pages.")
     if pages > MAX_PAGES:

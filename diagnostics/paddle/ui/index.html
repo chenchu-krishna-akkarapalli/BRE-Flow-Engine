@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Payslip inspector · FlowBRE</title>
+<link rel="stylesheet" href="/assets/style.css">
+<script defer src="/assets/inspector.js"></script>
+</head>
+<body>
+<header><div class="brand"><svg width="29" height="29" viewBox="0 0 30 30" fill="none" aria-hidden="true"><rect width="30" height="30" rx="8" fill="#087564"/><path d="M7 13V8h6m4 0h6v5M7 17v5h6m4 0h6v-5M10 15h10" stroke="white" stroke-width="2"/></svg>FlowBRE <span>/</span> Diagnostics</div><span class="tag">Local only</span></header>
+<main>
+<div class="top"><div><h1>Payslip inspector</h1><p>Explore reading order, extracted content and salary checks on each page.</p></div><span id="timing"></span></div>
+<section class="upload">
+<label id="drop"><input id="file" type="file" accept="image/png,image/jpeg,application/pdf,.pdf,.jpg,.jpeg,.png">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 15v5h16v-5M12 16V3m-6 6 6-6 6 6"/></svg>
+<span><strong id="filename">Drop a payslip here or browse files</strong><small>PDF, PNG or JPG · Up to 5 MiB · 10 pages max</small></span></label>
+<button id="clear" hidden>Clear</button><button class="primary" id="analyze" disabled>Analyze with PaddleOCR-VL-1.6</button>
+</section>
+<div role="status" id="status"></div>
+<div class="split">
+<section class="panel">
+<div class="bar"><h2>Page layout</h2><div class="tools"><button id="prev" aria-label="Previous page">‹</button><span id="page">0 / 0</span><button id="next" aria-label="Next page">›</button><i></i><button id="minus" aria-label="Zoom out">−</button><button id="fit" title="Fit width">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div>
+<div id="legend">Detected categories will appear here</div>
+<div id="canvas"><div class="empty" id="placeholder"><svg width="106" height="126" viewBox="0 0 106 126" aria-hidden="true"><rect x="12" y="6" width="82" height="110" fill="white" stroke="#b6c9c7" rx="5"/><path d="M23 22h38M23 30h22M23 94h60M23 101h36" stroke="#afc4c2" stroke-width="3"/><path d="M23 42h60v40H23zM23 54h60M23 67h60M59 42v40" fill="#e0f5ef" stroke="#269887"/><path d="M4 20V1h19m60 0h19v19M4 102v19h19m60 0h19v-19" stroke="#087564" stroke-width="2" fill="none"/></svg><b>No page loaded</b>Choose a document to preview its layout.</div><div id="sheet" hidden><img id="image" alt="Rendered payslip"><svg id="overlay" xmlns="http://www.w3.org/2000/svg" aria-label="Layout regions"></svg></div></div>
+<div class="foot" id="dimensions">Select a region to inspect its JSON.</div>
+</section>
+<section class="panel">
+<nav aria-label="Output view"><button data-tab="raw" class="active">Raw JSON</button><button data-tab="blocks">Layout blocks</button><button data-tab="gaps">Architecture gaps</button></nav>
+<div class="actions"><input type="search" id="search" placeholder="Find a key or value…" aria-label="Filter JSON"><button id="fold">Collapse</button><button id="copy">Copy JSON</button></div>
+<div id="summary" hidden></div>
+<div id="tree"></div><div class="foot" id="info">Raw PaddleOCR-VL-1.6 output · Current page</div>
+</section>
+</div>
+<details id="diagnostics" hidden><summary>Runtime diagnostics</summary><pre></pre></details>
+</main>
+</body>
+</html>

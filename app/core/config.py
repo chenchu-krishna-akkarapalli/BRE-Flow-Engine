@@ -50,11 +50,24 @@ class Settings(BaseSettings):
     CIBIL_ENGINE_BINARY: str = ""
     CIBIL_ENGINE_TIMEOUT_S: float = 25.0
 
-    # Payslip reading: Rust payslip-cli engine + pdfium/Tesseract OCR + local Ollama fallback.
+    # Payslip reading: Rust payslip-cli engine + pdfium/OCR (PaddleOCR-VL-1.6 or Tesseract) + local Ollama fallback.
     PAYSLIP_ENGINE_BINARY: str = ""
     PAYSLIP_ENGINE_TIMEOUT_S: float = 25.0
-    PAYSLIP_OCR_TIMEOUT_S: float = 60.0
-    PAYSLIP_OCR_BACKEND: str = "tesseract"
+    PAYSLIP_OCR_TIMEOUT_S: float = 180.0
+    PAYSLIP_OCR_BACKEND: str = "tesseract"  # "paddle_vl" | "tesseract" | "paddle"
+    PAYSLIP_PADDLE_VL_URL: str = "http://127.0.0.1:8080/v1"
+    PAYSLIP_PADDLE_VL_MODEL: str = "PaddleOCR-VL-1.6"
+    PAYSLIP_PADDLE_VL_TIMEOUT_S: float = 45.0
+    # Phase 1–4 hierarchical table parser, OpenCV/PP-DocLayoutV3 layout segmentation & budget controls.
+    PAYSLIP_HIERARCHICAL_TABLES_ENABLED: bool = True
+    PAYSLIP_LAYOUT_BACKEND: str = "opencv"  # "opencv" | "pp_doclayout_v3"
+    PAYSLIP_LAYOUT_REGION_OCR_ENABLED: bool = False
+    PAYSLIP_LAYOUT_MAX_REGIONS_PER_PAGE: int = 4
+    PAYSLIP_LAYOUT_MAX_DEPTH: int = 3
+    PAYSLIP_LAYOUT_SHADOW_MODE: bool = False
+    PAYSLIP_LAYOUT_DEBUG_JSON: bool = False
+    PAYSLIP_LAYOUT_DETECTOR_URL: str = "http://payslip-layout:8081"
+    PAYSLIP_LAYOUT_DETECTOR_TIMEOUT_S: float = 15.0
     # Hybrid pipeline: deterministic spatial/alias extraction runs before Ollama.
     PAYSLIP_DETERMINISTIC_FIRST: bool = True
     # Bound concurrent Ollama requests so 8 GB VRAM does not spill to CPU.

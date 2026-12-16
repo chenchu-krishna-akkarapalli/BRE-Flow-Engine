@@ -8,6 +8,7 @@ firewall inspection runs first, and the upload is never written to disk.
 
 import asyncio
 import hashlib
+import re
 import json
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
@@ -17,7 +18,15 @@ import pytesseract
 from app.core.config import settings
 from app.core.exceptions import InvalidPayloadError
 from app.core.logging import logger, redact_pii
-from app.services import payslip_aggregator, payslip_deterministic, payslip_llm, payslip_reader, payslip_rust
+from app.services import (
+    payslip_aggregator,
+    payslip_deterministic,
+    payslip_gate,
+    payslip_llm,
+    payslip_reader,
+    payslip_rust,
+    payslip_segmenter,
+)
 from app.services.pdf_firewall import inspect, sanitize_pdf
 
 ACCEPTED_CONTENT_TYPES = frozenset({"application/pdf"})
@@ -165,10 +174,10 @@ def map_to_payslip_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     if parsed_gross and parsed_gross > 0:
         monthly_gross_salary = round(parsed_gross, 2)
     else:
-        monthly_gross_salary = round(total_earnings_sum, 2)
+        monthly_gross_salary = round(total_earnings_sum, 2) if total_earnings_sum else None
 
     total_earnings = monthly_gross_salary
-    annual_gross_salary = round(monthly_gross_salary * 12.0, 2)
+    annual_gross_salary = round(monthly_gross_salary * 12.0, 2) if monthly_gross_salary is not None else None
 
     # Parse deductions breakdown
     deductions_breakdown: List[Dict[str, Any]] = []
@@ -196,7 +205,7 @@ def map_to_payslip_fields(data: Dict[str, Any]) -> Dict[str, Any]:
                 lbl_lower = lbl.lower()
                 if "provident_fund" in cat or "provident fund" in lbl_lower or "pf" == lbl_lower:
                     pf_amount = amt
-                elif "professional_tax" in cat or "professional tax" in lbl_lower or "pt" == lbl_lower:
+                elif "professional_tax" in cat or re.fullmatch(r"(?:prof(?:essional)?[.,]?\s*tax|pt)", lbl_lower):
                     pt_amount = amt
                 elif "income_tax_tds" in cat or "income tax" in lbl_lower or "tds" in lbl_lower or "tax" in lbl_lower:
                     if it_amount is None:
@@ -205,19 +214,22 @@ def map_to_payslip_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     if summary_deductions_val is not None and summary_deductions_val >= 0:
         total_deductions = round(summary_deductions_val, 2)
     else:
-        total_deductions = round(total_deductions_sum, 2)
+        total_deductions = round(total_deductions_sum, 2) if deductions_breakdown else None
 
-    if parsed_net and 0 < parsed_net <= monthly_gross_salary:
-        monthly_net_salary = round(parsed_net, 2)
-    else:
-        monthly_net_salary = round(max(0.0, monthly_gross_salary - total_deductions), 2)
+    # Preserve printed evidence on conflicts. Only derive from two known totals.
+    monthly_net_salary = parsed_net
+    if parsed_net is None and parsed_gross is not None and summary_deductions_val is not None:
+        monthly_net_salary = round(parsed_gross - summary_deductions_val, 2)
 
     salary_payment_method = _detect_salary_payment_method(data, employee_obj)
 
     # Engine's arithmetic gate; a missing status (older engine) is never trusted.
     metadata_obj = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
-    review_reasons = metadata_obj.get("review_reasons") or []
-    review_required = metadata_obj.get("extraction_status") != "auto_accept"
+    review_reasons = list(metadata_obj.get("review_reasons") or [])
+    if parsed_net is not None and monthly_gross_salary is not None and parsed_net > monthly_gross_salary:
+        if "net_exceeds_gross" not in review_reasons:
+            review_reasons.append("net_exceeds_gross")
+    review_required = bool(review_reasons) or metadata_obj.get("extraction_status") != "auto_accept"
 
     employer_name = employer_obj.get("name")
     applicant_name = employee_obj.get("name")
@@ -242,7 +254,20 @@ def map_to_payslip_fields(data: Dict[str, Any]) -> Dict[str, Any]:
         "salaryPaymentMethod": salary_payment_method,
     }
 
+    def origin(amount, value, fallback):
+        if value is None:
+            return "missing"
+        if _to_rupees(amount) is None:
+            return fallback
+        return (amount.get("match_method") if isinstance(amount, dict) else None) or "printed"
+
     transparent_breakdown = {
+        "otherGrossAmounts": gross_obj.get("other_printed_amounts", []) if isinstance(gross_obj, dict) else [],
+        "amountSources": {
+            "grossSalary": origin(gross_obj, monthly_gross_salary, "computed_from_components"),
+            "netSalary": origin(net_obj, monthly_net_salary, "computed_from_gross_minus_deductions"),
+            "totalDeductions": origin(summary_obj.get("total_deductions"), total_deductions, "computed_from_components"),
+        },
         "monthlyNetSalary": monthly_net_salary,
         "totalEarnings": total_earnings,
         "totalDeductions": total_deductions,
@@ -252,6 +277,8 @@ def map_to_payslip_fields(data: Dict[str, Any]) -> Dict[str, Any]:
         "deductionsBreakdown": deductions_breakdown,
         "employeeMetadata": {k: v for k, v in employee_metadata.items() if v is not None},
     }
+    if metadata_obj.get("hierarchy_debug") is not None:
+        transparent_breakdown["hierarchyDebug"] = metadata_obj["hierarchy_debug"]
 
     return {
         # Flat convenience keys for backward compatibility and store draft mapping
@@ -280,11 +307,23 @@ def map_to_payslip_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-async def _read(content: bytes, doc_id: str) -> payslip_reader.PdfText:
+async def _read(
+    content: bytes,
+    doc_id: str,
+    *,
+    force_ocr_backend: Optional[str] = None,
+    dpi: int = payslip_reader.DPI,
+    high_res: bool = False,
+) -> payslip_reader.PdfText:
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(payslip_reader.read_pdf, content), timeout=settings.PAYSLIP_OCR_TIMEOUT_S
+        call = (
+            lambda: payslip_reader.read_pdf(
+                content, force_ocr_backend=force_ocr_backend, dpi=dpi, high_res=high_res
+            )
+            if (force_ocr_backend is not None or dpi != payslip_reader.DPI or high_res)
+            else payslip_reader.read_pdf(content)
         )
+        return await asyncio.wait_for(asyncio.to_thread(call), timeout=settings.PAYSLIP_OCR_TIMEOUT_S)
     except asyncio.TimeoutError as exc:
         raise PayslipEngineError(f"Reading the PDF exceeded its {settings.PAYSLIP_OCR_TIMEOUT_S:.0f}s budget.") from exc
     except payslip_reader.OcrUnavailable as exc:
@@ -305,6 +344,22 @@ def _as_payslip_data(
 ) -> Dict[str, Any]:
     """Shape a verified extraction like the payload map_to_payslip_fields reads."""
     identity = result.identity
+    struct_warnings = list(getattr(text, "structural_warnings", None) or [])
+    merged_reasons = list(dict.fromkeys(list(result.reasons or []) + struct_warnings))
+    meta: Dict[str, Any] = {
+        "page_count": text.pages,
+        "extraction_status": "needs_review" if merged_reasons else result.status,
+        "review_reasons": merged_reasons,
+        "extraction_confidence_overall": result.confidence,
+        "extraction_source": extraction_source,
+        "text_source": text.source,
+        "ocr_low_confidence_tokens": text.low_confidence_digits,
+        "file_hash": file_hash,
+    }
+    if getattr(settings, "PAYSLIP_LAYOUT_DEBUG_JSON", False):
+        h_dbg = getattr(text, "hierarchy_debug", None)
+        if h_dbg:
+            meta["hierarchy_debug"] = h_dbg
     return {
         "statements": [result.statement],
         "employee": {
@@ -314,16 +369,7 @@ def _as_payslip_data(
             "bank_account": identity.get("bank_account"),
         },
         "employer": {"name": identity.get("employer_name")},
-        "metadata": {
-            "page_count": text.pages,
-            "extraction_status": result.status,
-            "review_reasons": result.reasons,
-            "extraction_confidence_overall": result.confidence,
-            "extraction_source": extraction_source,
-            "text_source": text.source,
-            "ocr_low_confidence_tokens": text.low_confidence_digits,
-            "file_hash": file_hash,
-        },
+        "metadata": meta,
         # The payment-method detector scans the slip text for bank keywords.
         "raw": {"lines": [{"page": row.page, "segments": row.cells} for row in text.rows]},
     }
@@ -375,6 +421,8 @@ def _rust_payload_with_meta(
     *,
     text_source: Optional[str] = None,
     low_conf: Optional[List[str]] = None,
+    structural_warnings: Optional[List[str]] = None,
+    hierarchy_debug: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     data = dict(rust_out)
     meta = dict(data.get("metadata") or {})
@@ -383,6 +431,12 @@ def _rust_payload_with_meta(
         meta["text_source"] = text_source
     if low_conf is not None:
         meta["ocr_low_confidence_tokens"] = low_conf
+    if structural_warnings:
+        existing_reasons = list(meta.get("review_reasons") or [])
+        meta["review_reasons"] = list(dict.fromkeys(existing_reasons + list(structural_warnings)))
+        meta["extraction_status"] = "needs_review"
+    if hierarchy_debug and getattr(settings, "PAYSLIP_LAYOUT_DEBUG_JSON", False):
+        meta["hierarchy_debug"] = hierarchy_debug
     data["metadata"] = meta
     return data
 
@@ -393,6 +447,14 @@ def _rust_has_summary(rust_out: Optional[Dict[str, Any]]) -> bool:
     stmts = rust_out.get("statements") or []
     summary = (stmts[0].get("summary") or {}) if stmts and isinstance(stmts[0], dict) else {}
     return any(summary.get(k) is not None for k in ("gross_salary", "net_pay"))
+
+
+def _annual_tax_certificate(lines) -> bool:
+    """Require both a certificate heading and tax context, never the filename."""
+    title = " ".join(lines[:15])
+    return bool(re.search(r"\bform\s*(?:no\.?\s*)?16\b", title, re.I)
+                and re.search(r"\b(?:section\s*203|tax\s+deducted\s+at\s+source|tds\s+certificate)\b", title, re.I)
+                and not re.search(r"\b(?:pay|salary)\s*slip\b", title, re.I))
 
 
 async def _extract_prepared_payslip(
@@ -406,23 +468,42 @@ async def _extract_prepared_payslip(
     det_first = getattr(settings, "PAYSLIP_DETERMINISTIC_FIRST", True)
     reader_mocked = payslip_reader.read_pdf is not payslip_reader._ORIGINAL_READ_PDF
 
-    best_non_llm: Optional[Tuple[int, str, Dict[str, Any]]] = None  # (failure_count, source, fields_dict)
+    best_non_llm: Optional[Tuple[tuple, str, Dict[str, Any]]] = None
 
-    def _consider_rust(rust_out: Optional[Dict[str, Any]], text_src: Optional[str] = None, low_conf: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
+    def _consider_rust(
+        rust_out: Optional[Dict[str, Any]],
+        text_src: Optional[str] = None,
+        low_conf: Optional[List[str]] = None,
+        structural_warnings: Optional[List[str]] = None,
+        hierarchy_debug: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[Dict[str, Any]]:
         nonlocal best_non_llm
         if not rust_out or rust_out.get("status") != "SUCCESS":
             return None
         meta = rust_out.get("metadata") or {}
         reasons = meta.get("review_reasons") or []
-        enriched = _rust_payload_with_meta(rust_out, file_hash, text_source=text_src, low_conf=low_conf)
-        fields = map_to_payslip_fields(enriched)
-        if meta.get("extraction_status") == "auto_accept":
+        enriched = _rust_payload_with_meta(
+            rust_out,
+            file_hash,
+            text_source=text_src,
+            low_conf=low_conf,
+            structural_warnings=structural_warnings,
+            hierarchy_debug=hierarchy_debug,
+        )
+        fields = payslip_gate.audit_final_fields(map_to_payslip_fields(enriched))
+        if not fields["reviewRequired"]:
             return fields
         if _rust_has_summary(rust_out):
-            cand = (len(reasons), "rust_engine", fields)
+            cand = (payslip_gate.rank(rust_out["statements"][0], fields["reviewReasons"]), "rust_engine", fields)
             if best_non_llm is None or cand[0] < best_non_llm[0]:
                 best_non_llm = cand
         return None
+
+    async def reject_certificate():
+        message = "This is an annual tax certificate. Upload a monthly payslip."
+        await _emit(on_event, file_index=file_index, filename=filename, step_key="reader",
+                    label="Annual tax certificate", status="failed", detail=message)
+        return {}, "FAILED", message
 
     # 1. Try native Rust `payslip-cli -` directly on digital PDFs first (<10ms).
     if det_first and not reader_mocked:
@@ -436,6 +517,9 @@ async def _extract_prepared_payslip(
             detail="Decoding PDF & checking arithmetic gate",
         )
         rust_pdf_out = await payslip_rust.run_pdf(content)
+        raw_lines = ((rust_pdf_out or {}).get("raw") or {}).get("lines") or []
+        if _annual_tax_certificate([" ".join(r.get("segments") or []) for r in raw_lines[:15]]):
+            return await reject_certificate()
         accepted = _consider_rust(rust_pdf_out)
         if accepted is not None:
             conf_pct = round(float(accepted.get("extractionConfidence") or 1.0) * 100)
@@ -457,6 +541,11 @@ async def _extract_prepared_payslip(
 
         rust_status = (rust_pdf_out or {}).get("status")
         if rust_status == "SCAN_REQUIRED":
+            ocr_target = (
+                "PaddleOCR-VL-1.6 (VLM Table OCR)"
+                if (getattr(settings, "PAYSLIP_OCR_BACKEND", "tesseract") or "").lower() == "paddle_vl"
+                else "OpenCV + Tesseract OCR"
+            )
             await _emit(
                 on_event,
                 file_index=file_index,
@@ -464,7 +553,7 @@ async def _extract_prepared_payslip(
                 step_key="rust_engine",
                 label="SCAN_REQUIRED detected",
                 status="warning",
-                detail="No PDF text layer — routing to OpenCV + Tesseract OCR",
+                detail=f"No PDF text layer — routing to {ocr_target}",
             )
         else:
             await _emit(
@@ -500,15 +589,33 @@ async def _extract_prepared_payslip(
         )
         return {}, "FAILED", "No text could be read from this PDF."
 
-    reader_label = "OpenCV + Tesseract OCR" if text.source == "ocr" else "pypdfium2 Text Layer"
+    if _annual_tax_certificate([r.text() for r in text.rows[:15]]):
+        return await reject_certificate()
+    fallback_reason = getattr(text, "ocr_fallback_reason", None)
+    if text.source == "paddle_vl":
+        reader_label = "PaddleOCR-VL-1.6 (VLM Table OCR)"
+        reader_status = "done"
+        reader_detail = f"{len(text.rows)} structured rows across {text.pages} page(s)"
+    elif text.source == "ocr" and fallback_reason:
+        reader_label = "OpenCV + Tesseract OCR (Fallback)"
+        reader_status = "warning"
+        reader_detail = f"{fallback_reason} · {len(text.rows)} rows"
+    elif text.source == "ocr":
+        reader_label = "OpenCV + Tesseract OCR"
+        reader_status = "done"
+        reader_detail = f"{len(text.rows)} rows across {text.pages} page(s)"
+    else:
+        reader_label = "pypdfium2 Text Layer"
+        reader_status = "done"
+        reader_detail = f"{len(text.rows)} rows across {text.pages} page(s)"
     await _emit(
         on_event,
         file_index=file_index,
         filename=filename,
         step_key="reader",
         label=reader_label,
-        status="done",
-        detail=f"{len(text.rows)} rows across {text.pages} page(s)",
+        status=reader_status,
+        detail=reader_detail,
     )
 
     if det_first:
@@ -522,8 +629,20 @@ async def _extract_prepared_payslip(
             detail="Splitting table columns & reconciling totals",
         )
         if not reader_mocked:
-            rust_rows_out = await payslip_rust.run_rows(text.rows)
-            accepted = _consider_rust(rust_rows_out, text_src=text.source, low_conf=text.low_confidence_digits)
+            normalized = payslip_deterministic.payable_rows(text.rows)
+            rust_rows_out = await payslip_rust.run_rows(normalized)
+            conflicts = payslip_deterministic.column_conflicts(normalized)
+            if rust_rows_out and conflicts:
+                meta = rust_rows_out.setdefault("metadata", {})
+                meta["extraction_status"] = "needs_review"
+                meta["review_reasons"] = (meta.get("review_reasons") or []) + conflicts
+            accepted = _consider_rust(
+                rust_rows_out,
+                text_src=text.source,
+                low_conf=text.low_confidence_digits,
+                structural_warnings=getattr(text, "structural_warnings", None),
+                hierarchy_debug=getattr(text, "hierarchy_debug", None),
+            )
             if accepted is not None:
                 conf_pct = round(float(accepted.get("extractionConfidence") or 1.0) * 100)
                 await _emit(
@@ -543,36 +662,130 @@ async def _extract_prepared_payslip(
                 return accepted, STATUS_SUCCESS, "Payslip report parsed successfully."
 
         det_result = payslip_deterministic.extract(text.rows)
-        if det_result.status == "auto_accept":
-            fields = map_to_payslip_fields(
+        if "ambiguous_salary_total" in det_result.reasons:
+            fields = payslip_gate.audit_final_fields(map_to_payslip_fields(
                 _as_payslip_data(text, det_result, extraction_source="deterministic", file_hash=file_hash)
+            ))
+            message = "Verify the earnings column total against the printed salary figures."
+            await _emit(on_event, file_index=file_index, filename=filename, step_key="rust_table_gate",
+                        label="Check salary totals", status="warning", detail=message)
+            return fields, STATUS_SUCCESS, message
+        if det_result.status == "auto_accept":
+            fields = payslip_gate.audit_final_fields(map_to_payslip_fields(
+                _as_payslip_data(text, det_result, extraction_source="deterministic", file_hash=file_hash)
+            ))
+            if not fields["reviewRequired"]:
+                conf_pct = round(float(fields.get("extractionConfidence") or 1.0) * 100)
+                await _emit(
+                    on_event,
+                    file_index=file_index,
+                    filename=filename,
+                    step_key="rust_table_gate",
+                    label="Deterministic Gate — Auto Accept",
+                    status="done",
+                    detail=f"Gross ₹{fields['grossSalary']:,.0f} · Net ₹{fields['netSalary']:,.0f} (0 LLM calls)",
+                    accuracy_pct=conf_pct,
+                )
+                logger.info(
+                    f"Payslip extracted deterministically from '{redact_pii(filename)}' "
+                    f"({len(content)} bytes, {text.source}, 0 LLM calls): {redact_pii(dict(fields))}"
+                )
+                return fields, STATUS_SUCCESS, "Payslip report parsed successfully."
+        if any((det_result.statement.get("summary") or {}).get(k) is not None for k in ("gross_salary", "net_pay")):
+            audited_det = payslip_gate.audit_final_fields(map_to_payslip_fields(
+                _as_payslip_data(text, det_result, extraction_source="deterministic", file_hash=file_hash)
+            ))
+            cand = (
+                payslip_gate.rank(det_result.statement, audited_det["reviewReasons"]),
+                "deterministic",
+                audited_det,
             )
-            conf_pct = round(float(fields.get("extractionConfidence") or 1.0) * 100)
+            if best_non_llm is None or cand[0] < best_non_llm[0]:
+                best_non_llm = cand
+
+        # Quality-triggered recovery: when PaddleOCR-VL leaves critical totals/period incomplete,
+        # retry with high-res OpenCV + Tesseract before invoking the local 7B LLM.
+        best_reasons = best_non_llm[2].get("reviewReasons", []) if best_non_llm is not None else det_result.reasons
+        quality_triggers = {
+            "gross_salary_missing",
+            "net_pay_missing",
+            "total_deductions_missing",
+            "gross_minus_deductions_does_not_equal_net",
+            "period_missing",
+            "no_earning_items",
+            "truncated_table_recognition",
+            "incomplete_child_table",
+        }
+        if (
+            not reader_mocked
+            and text.source == "paddle_vl"
+            and payslip_reader.ocr_available()
+            and (len(text.rows) < 5 or any(r in quality_triggers for r in best_reasons))
+        ):
             await _emit(
                 on_event,
                 file_index=file_index,
                 filename=filename,
-                step_key="rust_table_gate",
-                label="Deterministic Gate — Auto Accept",
-                status="done",
-                detail=f"Gross ₹{fields['grossSalary']:,.0f} · Net ₹{fields['netSalary']:,.0f} (0 LLM calls)",
-                accuracy_pct=conf_pct,
+                step_key="reader",
+                label="Quality Retry — OpenCV + Tesseract (400 DPI)",
+                status="warning",
+                detail="PaddleOCR-VL totals/period incomplete — verifying via Tesseract",
             )
-            logger.info(
-                f"Payslip extracted deterministically from '{redact_pii(filename)}' "
-                f"({len(content)} bytes, {text.source}, 0 LLM calls): {redact_pii(dict(fields))}"
-            )
-            return fields, STATUS_SUCCESS, "Payslip report parsed successfully."
-        if any((det_result.statement.get("summary") or {}).get(k) is not None for k in ("gross_salary", "net_pay")):
-            cand = (
-                len(det_result.reasons),
-                "deterministic",
-                map_to_payslip_fields(
-                    _as_payslip_data(text, det_result, extraction_source="deterministic", file_hash=file_hash)
-                ),
-            )
-            if best_non_llm is None or cand[0] < best_non_llm[0]:
-                best_non_llm = cand
+            try:
+                alt_text = await _read(content, filename, force_ocr_backend="tesseract", dpi=400, high_res=True)
+                if alt_text.rows:
+                    alt_norm = payslip_deterministic.payable_rows(alt_text.rows)
+                    alt_rust = await payslip_rust.run_rows(alt_norm)
+                    alt_accepted = _consider_rust(
+                        alt_rust, text_src=alt_text.source, low_conf=alt_text.low_confidence_digits
+                    )
+                    if alt_accepted is not None:
+                        conf_pct = round(float(alt_accepted.get("extractionConfidence") or 1.0) * 100)
+                        await _emit(
+                            on_event,
+                            file_index=file_index,
+                            filename=filename,
+                            step_key="rust_table_gate",
+                            label="Rust Table Gate (OCR Retry) — Auto Accept",
+                            status="done",
+                            detail=f"Gross ₹{alt_accepted['grossSalary']:,.0f} · Net ₹{alt_accepted['netSalary']:,.0f} (0 LLM calls)",
+                            accuracy_pct=conf_pct,
+                        )
+                        return alt_accepted, STATUS_SUCCESS, "Payslip report parsed successfully."
+
+                    alt_det = payslip_deterministic.extract(alt_text.rows)
+                    if alt_det.status == "auto_accept":
+                        alt_fields = payslip_gate.audit_final_fields(map_to_payslip_fields(
+                            _as_payslip_data(alt_text, alt_det, extraction_source="deterministic", file_hash=file_hash)
+                        ))
+                        if not alt_fields["reviewRequired"]:
+                            conf_pct = round(float(alt_fields.get("extractionConfidence") or 1.0) * 100)
+                            await _emit(
+                                on_event,
+                                file_index=file_index,
+                                filename=filename,
+                                step_key="rust_table_gate",
+                                label="Deterministic Gate (OCR Retry) — Auto Accept",
+                                status="done",
+                                detail=f"Gross ₹{alt_fields['grossSalary']:,.0f} · Net ₹{alt_fields['netSalary']:,.0f} (0 LLM calls)",
+                                accuracy_pct=conf_pct,
+                            )
+                            return alt_fields, STATUS_SUCCESS, "Payslip report parsed successfully."
+                    if any((alt_det.statement.get("summary") or {}).get(k) is not None for k in ("gross_salary", "net_pay")):
+                        alt_fields = payslip_gate.audit_final_fields(map_to_payslip_fields(
+                            _as_payslip_data(alt_text, alt_det, extraction_source="deterministic", file_hash=file_hash)
+                        ))
+                        alt_cand = (
+                            payslip_gate.rank(alt_det.statement, alt_fields["reviewReasons"]),
+                            "deterministic",
+                            alt_fields,
+                        )
+                        if best_non_llm is None or alt_cand[0] < best_non_llm[0]:
+                            best_non_llm = alt_cand
+                    if len(alt_text.rows) > len(text.rows):
+                        text = alt_text
+            except Exception as exc:
+                logger.debug(f"Quality-triggered Tesseract retry skipped for '{redact_pii(filename)}': {exc}")
 
         await _emit(
             on_event,
@@ -634,15 +847,16 @@ async def _extract_prepared_payslip(
         )
         return {}, "FAILED", "The payslip could not be read. Please upload a clearer copy."
 
-    if best_non_llm is not None and best_non_llm[0] < len(llm_result.reasons):
+    if best_non_llm is not None and best_non_llm[0] < payslip_gate.rank(llm_result.statement, llm_result.reasons):
         _, src, fields = best_non_llm
         attempts = 0
+        fields = payslip_gate.audit_final_fields(fields)
     else:
         src = "local_model"
         attempts = llm_result.attempts
-        fields = map_to_payslip_fields(
+        fields = payslip_gate.audit_final_fields(map_to_payslip_fields(
             _as_payslip_data(text, llm_result, extraction_source=src, file_hash=file_hash)
-        )
+        ))
 
     logger.info(
         f"Payslip extracted from '{redact_pii(filename)}' ({len(content)} bytes, {text.source}, "
@@ -681,7 +895,9 @@ async def extract_payslip_report(
 ) -> Tuple[Dict[str, Any], str, str]:
     """Parse an uploaded Payslip PDF into Step-3 draft fields."""
     prepared, file_hash = _prepare_upload(content, content_type, filename)
-    return await _extract_prepared_payslip(prepared, file_hash, filename)
+    slices = payslip_segmenter.split_payslips(prepared, filename)
+    first_bytes, first_hash, first_name = slices[0] if slices else (prepared, file_hash, filename)
+    return await _extract_prepared_payslip(first_bytes, first_hash, first_name)
 
 
 async def extract_payslip_batch(
@@ -695,7 +911,7 @@ async def extract_payslip_batch(
     if len(uploads) > 3:
         raise InvalidPayloadError("Upload at most 3 payslip PDFs per batch.")
 
-    prepared_items: List[Tuple[bytes, str]] = []
+    expanded_items: List[Tuple[bytes, str, str]] = []
     for idx, (content, ctype, fname) in enumerate(uploads):
         await _emit(
             on_event,
@@ -766,7 +982,18 @@ async def extract_payslip_batch(
             status="done",
             detail=f"{verdict.page_count} page(s)",
         )
-        prepared_items.append((content, hashlib.sha256(content).hexdigest()))
+        slices = payslip_segmenter.split_payslips(content, fname)
+        if len(slices) > 1:
+            await _emit(
+                on_event,
+                file_index=idx,
+                filename=fname,
+                step_key="segmenter",
+                label=f"Split Multi-Payslip PDF ({len(slices)} months)",
+                status="done",
+                detail=", ".join(s[2] for s in slices),
+            )
+        expanded_items.extend(slices)
 
     async def _run_one(idx: int, content: bytes, file_hash: str, filename: str) -> Dict[str, Any]:
         extracted, extraction_status, message = await _extract_prepared_payslip(
@@ -780,7 +1007,7 @@ async def extract_payslip_batch(
         }
 
     slips = await asyncio.gather(
-        *[_run_one(idx, p, h, uploads[idx][2]) for idx, (p, h) in enumerate(prepared_items)]
+        *[_run_one(idx, p, h, name) for idx, (p, h, name) in enumerate(expanded_items)]
     )
 
     await _emit(

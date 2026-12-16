@@ -77,6 +77,20 @@ services:
       - SMTP_USER=${SMTP_USER:-}
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - SMTP_USE_TLS=${SMTP_USE_TLS:-true}
+      - PAYSLIP_OCR_BACKEND=${PAYSLIP_OCR_BACKEND:-paddle_vl}
+      - PAYSLIP_OCR_TIMEOUT_S=${PAYSLIP_OCR_TIMEOUT_S:-180.0}
+      - PAYSLIP_PADDLE_VL_URL=${PAYSLIP_PADDLE_VL_URL:-http://paddleocr-vl:8080/v1}
+      - PAYSLIP_PADDLE_VL_MODEL=${PAYSLIP_PADDLE_VL_MODEL:-PaddleOCR-VL-1.6}
+      - PAYSLIP_PADDLE_VL_TIMEOUT_S=${PAYSLIP_PADDLE_VL_TIMEOUT_S:-60.0}
+      - PAYSLIP_HIERARCHICAL_TABLES_ENABLED=${PAYSLIP_HIERARCHICAL_TABLES_ENABLED:-true}
+      - PAYSLIP_LAYOUT_BACKEND=${PAYSLIP_LAYOUT_BACKEND:-opencv}
+      - PAYSLIP_LAYOUT_REGION_OCR_ENABLED=${PAYSLIP_LAYOUT_REGION_OCR_ENABLED:-false}
+      - PAYSLIP_LAYOUT_MAX_REGIONS_PER_PAGE=${PAYSLIP_LAYOUT_MAX_REGIONS_PER_PAGE:-4}
+      - PAYSLIP_LAYOUT_MAX_DEPTH=${PAYSLIP_LAYOUT_MAX_DEPTH:-3}
+      - PAYSLIP_LAYOUT_SHADOW_MODE=${PAYSLIP_LAYOUT_SHADOW_MODE:-false}
+      - PAYSLIP_LAYOUT_DEBUG_JSON=${PAYSLIP_LAYOUT_DEBUG_JSON:-false}
+      - PAYSLIP_LAYOUT_DETECTOR_URL=${PAYSLIP_LAYOUT_DETECTOR_URL:-http://payslip-layout:8081}
+      - PAYSLIP_LAYOUT_DETECTOR_TIMEOUT_S=${PAYSLIP_LAYOUT_DETECTOR_TIMEOUT_S:-15.0}
       # The local model that reads every payslip (service 8).
       - PAYSLIP_LLM_URL=http://ollama:11434
       - PAYSLIP_LLM_MODEL=${PAYSLIP_LLM_MODEL:-qwen2.5:7b-instruct}
@@ -120,6 +134,20 @@ services:
       - COI_ENGINE_BINARY=/usr/local/bin/coi-cli
       - ITR_ENGINE_BINARY=/usr/local/bin/itr-cli
       - OCR_REQUIRE_REAL=false
+      - PAYSLIP_OCR_BACKEND=${PAYSLIP_OCR_BACKEND:-paddle_vl}
+      - PAYSLIP_OCR_TIMEOUT_S=${PAYSLIP_OCR_TIMEOUT_S:-180.0}
+      - PAYSLIP_PADDLE_VL_URL=${PAYSLIP_PADDLE_VL_URL:-http://paddleocr-vl:8080/v1}
+      - PAYSLIP_PADDLE_VL_MODEL=${PAYSLIP_PADDLE_VL_MODEL:-PaddleOCR-VL-1.6}
+      - PAYSLIP_PADDLE_VL_TIMEOUT_S=${PAYSLIP_PADDLE_VL_TIMEOUT_S:-60.0}
+      - PAYSLIP_HIERARCHICAL_TABLES_ENABLED=${PAYSLIP_HIERARCHICAL_TABLES_ENABLED:-true}
+      - PAYSLIP_LAYOUT_BACKEND=${PAYSLIP_LAYOUT_BACKEND:-opencv}
+      - PAYSLIP_LAYOUT_REGION_OCR_ENABLED=${PAYSLIP_LAYOUT_REGION_OCR_ENABLED:-false}
+      - PAYSLIP_LAYOUT_MAX_REGIONS_PER_PAGE=${PAYSLIP_LAYOUT_MAX_REGIONS_PER_PAGE:-4}
+      - PAYSLIP_LAYOUT_MAX_DEPTH=${PAYSLIP_LAYOUT_MAX_DEPTH:-3}
+      - PAYSLIP_LAYOUT_SHADOW_MODE=${PAYSLIP_LAYOUT_SHADOW_MODE:-false}
+      - PAYSLIP_LAYOUT_DEBUG_JSON=${PAYSLIP_LAYOUT_DEBUG_JSON:-false}
+      - PAYSLIP_LAYOUT_DETECTOR_URL=${PAYSLIP_LAYOUT_DETECTOR_URL:-http://payslip-layout:8081}
+      - PAYSLIP_LAYOUT_DETECTOR_TIMEOUT_S=${PAYSLIP_LAYOUT_DETECTOR_TIMEOUT_S:-15.0}
       - PAYSLIP_LLM_URL=http://ollama:11434
       - PAYSLIP_LLM_MODEL=${PAYSLIP_LLM_MODEL:-qwen2.5:7b-instruct}
       - PAYSLIP_LLM_TIMEOUT_S=${PAYSLIP_LLM_TIMEOUT_S:-300}
@@ -202,9 +230,9 @@ services:
       - ollama_models:/root/.ollama
     environment:
       - OLLAMA_KEEP_ALIVE=30m
-      # The window the model is loaded with; matches WARM_CONTEXT in payslip_llm.py so
-      # requests reuse the loaded model instead of reloading it for a new num_ctx.
-      - OLLAMA_CONTEXT_LENGTH=8192
+      # Matches WARM_CONTEXT in payslip_llm.py (6144 frees VRAM so PaddleOCR-VL-1.6
+      # fits on an 8 GB GPU alongside qwen2.5:7b-instruct without thrashing).
+      - OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-6144}
       # Flash attention + 8-bit KV cache: less VRAM per token, so the 7B model and its
       # cache stay entirely on an 8 GB GPU instead of spilling layers to the CPU.
       - OLLAMA_FLASH_ATTENTION=1
@@ -235,7 +263,64 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # 10. One-shot downloader for PaddlePaddle/PaddleOCR-VL-1.6-GGUF (~1.7 GB total).
+  paddleocr-vl-pull:
+    image: python:3.11-slim
+    container_name: flowbre_paddleocr_vl_pull
+    volumes:
+      - paddleocr_vl_models:/models
+    command:
+      - python
+      - -c
+      - |
+        import os, urllib.request
+        os.makedirs("/models", exist_ok=True)
+        base = "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/resolve/main"
+        for name in ("PaddleOCR-VL-1.6-GGUF.gguf", "PaddleOCR-VL-1.6-GGUF-mmproj.gguf"):
+            dst = os.path.join("/models", name)
+            tmp = dst + ".part"
+            if os.path.exists(dst) and os.path.getsize(dst) > 100_000_000:
+                print(f"cached {name}: {os.path.getsize(dst)} bytes")
+                continue
+            print(f"downloading {name}...")
+            urllib.request.urlretrieve(f"{base}/{name}", tmp)
+            os.replace(tmp, dst)
+            print(f"downloaded {name}: {os.path.getsize(dst)} bytes")
+    restart: "no"
+
+  # 11. PaddleOCR-VL-1.6 (0.9B VLM OCR + Table Recognition) via llama.cpp OpenAI server.
+  paddleocr-vl:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    container_name: flowbre_paddleocr_vl
+    volumes:
+      - paddleocr_vl_models:/models:ro
+    command:
+      - -m
+      - /models/PaddleOCR-VL-1.6-GGUF.gguf
+      - --mmproj
+      - /models/PaddleOCR-VL-1.6-GGUF-mmproj.gguf
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --parallel
+      - "1"
+      - --ctx-size
+      - "6144"
+      - --temp
+      - "0"
+      - --timeout
+      - "60"
+      - --jinja
+      - --alias
+      - PaddleOCR-VL-1.6
+    depends_on:
+      paddleocr-vl-pull:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   redis_data:
   ollama_models:
+  paddleocr_vl_models:

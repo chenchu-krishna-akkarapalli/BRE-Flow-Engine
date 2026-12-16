@@ -1,9 +1,16 @@
-# GPU override for the local payslip model. Needs an NVIDIA driver and the NVIDIA
-# Container Toolkit on the host (Docker Desktop with WSL2 has it built in):
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
-# qwen2.5:7b-instruct needs ~5 GB of VRAM; without this file Ollama runs on CPU.
+# GPU override for local AI payslip models (Ollama qwen2.5:7b-instruct + PaddleOCR-VL-1.6).
+# Needs an NVIDIA driver and NVIDIA Container Toolkit (Docker Desktop WSL2 has it built in).
 services:
   ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  paddleocr-vl:
     deploy:
       resources:
         reservations:

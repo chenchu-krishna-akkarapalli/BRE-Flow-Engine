@@ -1335,6 +1335,7 @@ class PayslipBatchExtractionResponse(BaseModel):
     """Aggregated 3-payslip extraction with verified averages for Gross and Net salary."""
 
     slipCount: int
+    verifiedSlipCount: int = 0
     expectedCount: int = 3
     averageGrossSalary: float
     averageNetSalary: float

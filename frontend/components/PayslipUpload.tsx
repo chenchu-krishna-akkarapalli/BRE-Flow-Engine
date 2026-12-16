@@ -24,8 +24,15 @@ import { useOnboardingStore } from "@/store/useOnboardingStore";
 
 type Evidence = Record<string, any>;
 
+function salaryAmount(value?: number | null) {
+  return value == null ? "Unavailable" : `₹${value.toLocaleString("en-IN")}`;
+}
+
 // Backend gate & cross-slip batch reasons, in words an applicant can check against their payslips.
 const REVIEW_REASON_TEXT: Record<string, string> = {
+  ambiguous_salary_total: "The earnings column total needs to be checked against the printed gross salary.",
+  monthly_plus_arrears_mismatch: "Monthly pay plus arrears differs from the printed total.",
+  invalid_salary_totals: "The gross and net amounts could not be reconciled.",
   earning_items_do_not_sum_to_gross: "The earnings listed don't add up to the gross salary.",
   deduction_items_do_not_sum_to_total: "The deductions listed don't add up to the total deductions.",
   gross_minus_deductions_does_not_equal_net: "Gross salary minus deductions doesn't equal the net pay.",
@@ -76,6 +83,16 @@ function SingleSlipDetails({ slip }: { slip: PayslipMonthSummary }) {
         ? "Deterministic"
         : "Local AI";
 
+  const textSource = extracted.textSource;
+  const ocrLabel =
+    textSource === "paddle_vl"
+      ? "PaddleOCR-VL-1.6"
+      : textSource === "ocr"
+        ? "Tesseract OCR"
+        : textSource === "pdf_text"
+          ? "PDF Text"
+          : null;
+
   return (
     <div className="rounded-md border border-line bg-bg-raised p-2.5 text-[0.75rem]">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -87,6 +104,11 @@ function SingleSlipDetails({ slip }: { slip: PayslipMonthSummary }) {
           <span className="rounded bg-white px-2 py-0.5 text-[0.6875rem] border border-line text-ink-muted">
             {sourceLabel}
           </span>
+          {ocrLabel && (
+            <span className="rounded bg-white px-2 py-0.5 text-[0.6875rem] border border-line text-ink-muted">
+              {ocrLabel}
+            </span>
+          )}
           {slip.extractionConfidence != null && (
             <AccuracyBadge pct={Math.round(slip.extractionConfidence * 100)} />
           )}
@@ -99,11 +121,19 @@ function SingleSlipDetails({ slip }: { slip: PayslipMonthSummary }) {
       </div>
 
       <div className="mt-1.5 grid grid-cols-3 gap-2 text-[0.75rem]">
-        <div>Gross: <strong>₹{Number(slip.grossSalary ?? 0).toLocaleString("en-IN")}</strong></div>
-        <div>Deductions: <strong>₹{Number(slip.totalDeductions ?? 0).toLocaleString("en-IN")}</strong></div>
-        <div>Net: <strong>₹{Number(slip.netSalary ?? 0).toLocaleString("en-IN")}</strong></div>
+        <div>Gross: <strong>{salaryAmount(slip.grossSalary)}</strong></div>
+        <div>Deductions: <strong>{salaryAmount(slip.totalDeductions)}</strong></div>
+        <div>Net: <strong>{salaryAmount(slip.netSalary)}</strong></div>
       </div>
 
+      {breakdown.otherGrossAmounts?.length > 0 && (
+        <p className="mt-1 text-warning">
+          Other gross amounts printed on the slip — {breakdown.otherGrossAmounts.map(salaryAmount).join(", ")}
+        </p>
+      )}
+      {breakdown.amountSources?.netSalary === "computed_from_gross_minus_deductions" && (
+        <p className="mt-1 text-ink-muted">Net pay calculated from gross minus deductions.</p>
+      )}
       {(earningsList.length > 0 || deductionsList.length > 0) && (
         <div className="mt-2 grid gap-2 border-t border-line pt-2 sm:grid-cols-2">
           {earningsList.length > 0 && (
@@ -141,6 +171,8 @@ function Breakdown({ evidence }: { evidence: Evidence }) {
   const evaluated = (evidence.evaluated ?? {}) as Evidence;
   const months: PayslipMonthSummary[] = evidence.monthBreakdown ?? [];
   const isBatch = months.length > 0;
+  const included = evidence.verifiedSlipCount ?? evidence.slipCount ?? months.length;
+  const hasAverage = !isBatch || included > 0;
 
   // Support both batch (3-slip average) and legacy single-slip persisted state.
   const breakdown = (evidence.transparentBreakdown ?? {}) as Evidence;
@@ -168,7 +200,7 @@ function Breakdown({ evidence }: { evidence: Evidence }) {
       <div className="flex items-center justify-between font-semibold">
         <span>
           {isBatch
-            ? `Payslip Summary (${evidence.slipCount ?? months.length} Month${(evidence.slipCount ?? months.length) === 1 ? "" : "s"} Average)`
+            ? `Payslip Summary (${included} of ${months.length} slips included)`
             : "Payslip Transparency Breakdown"}
         </span>
         <button type="button" onClick={() => setExpanded(!expanded)} className="text-[0.75rem] text-brand-600 underline">
@@ -180,18 +212,18 @@ function Breakdown({ evidence }: { evidence: Evidence }) {
         <div>
           <span className="text-ink-muted block text-[0.75rem]">Avg Monthly Gross</span>
           <span className={`font-semibold ${verified ? "text-success" : "text-warning"}`}>
-            ₹{avgGross.toLocaleString("en-IN")}
+            {salaryAmount(hasAverage ? avgGross : null)}
           </span>
         </div>
         <div>
           <span className="text-ink-muted block text-[0.75rem]">Avg Monthly Net</span>
           <span className={`font-semibold ${verified ? "text-success" : "text-warning"}`}>
-            ₹{avgNet.toLocaleString("en-IN")}
+            {salaryAmount(hasAverage ? avgNet : null)}
           </span>
         </div>
         <div>
           <span className="text-ink-muted block text-[0.75rem]">Annual Gross Projection</span>
-          <span className="font-semibold">₹{annualGross.toLocaleString("en-IN")}</span>
+          <span className="font-semibold">{salaryAmount(hasAverage ? annualGross : null)}</span>
         </div>
         <div>
           <span className="text-ink-muted block text-[0.75rem]">Salary Receive Mode</span>
@@ -199,7 +231,7 @@ function Breakdown({ evidence }: { evidence: Evidence }) {
         </div>
       </div>
 
-      {isBatch && (evidence.slipCount ?? 0) > 1 && (
+      {isBatch && included > 1 && (
         <div className="mt-2 flex flex-wrap gap-4 text-[0.75rem] text-ink-muted">
           <span>Gross range: ₹{Number(evidence.minGrossSalary ?? 0).toLocaleString("en-IN")} – ₹{Number(evidence.maxGrossSalary ?? 0).toLocaleString("en-IN")}</span>
           <span>Net range: ₹{Number(evidence.minNetSalary ?? 0).toLocaleString("en-IN")} – ₹{Number(evidence.maxNetSalary ?? 0).toLocaleString("en-IN")}</span>
@@ -282,7 +314,7 @@ export function PayslipUpload() {
     setBusy(true);
     try {
       const result: PayslipBatchExtraction = await extractPayslipBatchStream(files, upsertEvent);
-      if (result.slipCount === 0 || (result.averageGrossSalary <= 0 && result.averageNetSalary <= 0)) {
+      if (!result.monthBreakdown.some((m) => m.grossSalary != null || m.netSalary != null)) {
         setError("None of the uploaded payslips could be read cleanly. Please upload clearer PDFs.");
         return;
       }
@@ -301,6 +333,7 @@ export function PayslipUpload() {
 
   const shown = verified ?? pending;
   const evidence = (shown?.evidence ?? {}) as Evidence;
+  const incomplete = evidence.verifiedSlipCount != null && evidence.verifiedSlipCount < evidence.slipCount;
   const confirmedByApplicant = Boolean(verified) && evidence.reviewRequired !== false;
 
   return (
@@ -384,19 +417,23 @@ export function PayslipUpload() {
                 ))}
               </ul>
               <p className="mt-2">
-                Compare the averages and monthly figures with your payslips. If they match, use them; otherwise enter your gross and net salary manually.
+                {incomplete
+                  ? "Only reconciled slips count toward the averages. Enter salary manually or upload clearer copies."
+                  : "Compare the averages and monthly figures with your payslips before confirming."}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    apply(pending.evidence, pending.filename);
-                    setPending(null);
-                  }}
-                  className="min-h-[44px] rounded-md bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700"
-                >
-                  These figures match my payslips
-                </button>
+                {!incomplete && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      apply(pending.evidence, pending.filename);
+                      setPending(null);
+                    }}
+                    className="min-h-[44px] rounded-md bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700"
+                  >
+                    These figures match my payslips
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPending(null)}

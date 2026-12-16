@@ -100,6 +100,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn separated_sections_keep_their_own_headers_and_totals() {
+        let row = |cells: &[&str], xs: &[f32]| InputRow {
+            page: 1, cells: cells.iter().map(|c| c.to_string()).collect(),
+            xs: xs.to_vec(), y0: 0.0, y1: 0.0,
+        };
+        let rows = vec![
+            row(&["Salary Slip March 2025"], &[10.]),
+            row(&["Earnings"], &[90.]),
+            row(&["Description", "Total", "Rate"], &[10., 100., 200.]),
+            row(&["Basic", "1100", "1000"], &[10., 100., 200.]),
+            row(&["Gross Earnings", "1100", "1000"], &[10., 100., 200.]),
+            row(&["Deductions"], &[300.]),
+            row(&["Tax", "100"], &[270., 400.]),
+            row(&["Gross Deductions", "100"], &[270., 400.]),
+            row(&["Net Pay", "1000"], &[10., 100.]),
+        ];
+        let normalized = table::split_multi_zone_tables(table::from_input_rows(&rows));
+        let parsed = parser::parse_payslip(&normalized, 1, "ocr");
+        assert_eq!(parsed.metadata.extraction_status, "auto_accept", "{:?}", parsed.metadata.review_reasons);
+        assert_eq!(parsed.statements[0].deductions.items.len(), 1);
+    }
+
+    #[test]
     fn splits_fused_amount_and_staggered_headers() {
         let rows = vec![
             InputRow { page: 1, cells: vec!["UP-NHM".into()], xs: vec![310.0], y0: 54.0, y1: 64.0 },

@@ -54,6 +54,18 @@ def test_rows_split_cells_at_column_gaps_and_baseline_shifts():
     assert rows[0].cells == ["Basic Pay", "71,900.00", "Amount", "Deductions"]
 
 
+def test_rows_split_abutting_comma_integer_before_alpha_label():
+    # Regression for digital slips without decimals (e.g. "133,775" abutting "PF Employee" 4pt apart)
+    rows = group_rows([
+        _glyph("Basic", 29, 100, w=30),
+        _glyph("133,775", 310, 100, w=30),
+        _glyph("PF", 344, 100, w=12),
+        _glyph("Employee", 358, 100, w=40),
+        _glyph("1,800", 543, 100, w=24),
+    ])
+    assert rows[0].cells == ["Basic", "133,775", "PF Employee", "1,800"]
+
+
 def test_side_by_side_table_becomes_two_blocks_with_shared_total_label():
     rows = [
         Row(1, ["Earnings", "Amount", "Deductions", "Amount"], [17, 233, 272, 516]),
